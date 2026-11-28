@@ -354,6 +354,55 @@ await test('客户端会上报自己的构建号，宿主能把它记下来', as
   }
 })
 
+await test('项目确认：绑定结果写进 bindings.json，且能记下「不建文档」', async () => {
+  // WHY: 项目归属靠猜是「十个项目被并进一个文档」的根源。门禁拦下来之后，人类
+  // 的答案必须有地方落盘 —— 只放内存等于进程一重启又问一遍。
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-bind-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-bind' }, sessions: { 'agent-bind': { header: { cwd: 'D:\\work' } } } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    assert.ok(writeTool !== undefined, '没有注册 project_docs_write')
+    const result = await writeTool.execute({ action: 'bind_project', project: 'none' })
+    assert.equal(result.binding.projectId, 'none')
+    const file = await readFile(join(dir, 'bindings.json'), 'utf8')
+    assert.match(file, /agent-bind/, 'bindings.json 里没有这个会话')
+    assert.match(file, /"projectId": "none"/, '没有记下「不建文档」')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('项目确认：绑定一个不存在的项目会被拒绝', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-bind2-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-bind' } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    await assert.rejects(
+      () => writeTool.execute({ action: 'bind_project', project: 'no-such-project' }),
+      /no-such-project/,
+      '绑定不存在的项目应当报错，否则又回到「猜一个」',
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('项目确认：写工具声明了 bind_project 动作', async () => {
+  const { ctx, registered } = fakeCtx()
+  plugin.apply(ctx, {})
+  const writeTool = registered.get('project_docs_write')
+  const schema = JSON.stringify(writeTool.parameters)
+  assert.match(schema, /bind_project/, 'parameters 里没有 bind_project，模型不会知道有这个动作')
+})
+
 await test('客户端源码里带着可上报的构建号', async () => {
   const { readFile } = await import('node:fs/promises')
   const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
