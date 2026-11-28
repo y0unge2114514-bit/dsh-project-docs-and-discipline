@@ -250,6 +250,27 @@ await check('claims by another agent are not released by mistake', async () => {
   await store.releaseClaim(storeDir, '网关', { agent: 'pusher-a' })
 })
 
+await check('claim ids copied with a leading # still match (list_claims prints them that way)', async () => {
+  const claim = await store.claimWork(storeDir, '网关', { agent: 'pusher-a', scope: '批次 C' })
+  // list_claims 的文案是「认领号 #2026…」，照抄回来带着 #，不能因此变成静默空操作。
+  const released = await store.releaseClaim(storeDir, '网关', { agent: 'pusher-a', claim_id: `#${claim.id}` })
+  assert.equal(released.released.length, 1)
+  assert.equal(released.remaining, 0)
+})
+
+await check('updating a claim also accepts a leading # in claim_id', async () => {
+  const claim = await store.claimWork(storeDir, '网关', { agent: 'pusher-a', scope: '批次 D' })
+  const updated = await store.claimWork(storeDir, '网关', {
+    agent: 'pusher-a',
+    claim_id: `#${claim.id}`,
+    progress: '已推 10/10',
+    next_step: '收尾',
+  })
+  assert.equal(updated.id, claim.id)
+  assert.equal(updated.progress, '已推 10/10')
+  await store.releaseClaim(storeDir, '网关', { agent: 'pusher-a', claim_id: claim.id })
+})
+
 await check('expired claims drop out on read', async () => {
   const dir = path.join(storeDir, 'projects', '网关', 'claims')
   await fs.mkdir(dir, { recursive: true })

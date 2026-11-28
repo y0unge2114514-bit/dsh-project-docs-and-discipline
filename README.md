@@ -192,7 +192,7 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 ## 自检工具
 
 ```bash
-npm test                  # 22 套测试，407 项
+npm test                  # 22 套测试，409 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -269,7 +269,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  22 套测试，407 项
+test/                  22 套测试，409 项
 docs/                  实现记录与详细纪律
 ```
 
