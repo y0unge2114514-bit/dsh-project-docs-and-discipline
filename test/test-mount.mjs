@@ -48,6 +48,7 @@ function fakeCtx(options = {}) {
   const routes = []
   const effects = []
   const guards = []
+  const handlers = []
   const ctx = {
     effect(fn, label) {
       effects.push(label)
@@ -72,15 +73,16 @@ function fakeCtx(options = {}) {
       if (service === 'agents') {
         return {
           currentInitiator: () => options.initiator,
-          list: () => [],
+          list: () => options.agentsList ?? [],
         }
       }
       if (service === 'sessions') {
-        return { get: () => undefined }
+        return { get: (id) => (options.sessions ?? {})[id] }
       }
       return undefined
     },
-    on() {
+    on(name, fn) {
+      handlers.push({ name, fn })
       return () => {}
     },
     once() {
@@ -115,7 +117,7 @@ function fakeCtx(options = {}) {
       error() {},
     },
   }
-  return { ctx, registered, sections, routes, effects, guards }
+  return { ctx, registered, sections, routes, effects, guards, handlers }
 }
 
 console.log('test-mount.mjs')
@@ -314,6 +316,96 @@ await test('客户端面板带有版本徽章与拉取按钮', async () => {
   assert.match(text, /version\.badge/, '缺少版本徽章文案')
   assert.match(text, /version\.update/, '缺少拉取新版按钮文案')
   assert.match(text, /apiGet\('version'\)/, '面板没有调用版本接口')
+})
+
+/* ---------------------------------- 4c. subagent budget reaches the prompt */
+
+await test('系统提示带出子 agent 用量与复用提示', async () => {
+  const cwd = 'D:\\work'
+  const subs = [0, 1, 2].map((index) => ({ id: `child-${index}`, session: { header: { origin: 'subagent', cwd } } }))
+  const { ctx, handlers } = fakeCtx({ agentsList: subs, sessions: { 'agent-main': { header: { cwd } } } })
+  plugin.apply(ctx, {})
+
+  const agentHandlers = []
+  const agent = {
+    id: 'agent-main',
+    ctx: {
+      get: (name) => (name === 'systemPrompt' ? {} : undefined),
+      on: (name, fn) => {
+        agentHandlers.push({ name, fn })
+      },
+      effect: (fn) => {
+        fn()
+      },
+    },
+  }
+  for (const entry of handlers.filter((item) => item.name === 'agent/created')) await entry.fn({ agent })
+
+  const assemble = agentHandlers.find((entry) => entry.name === 'system-prompt/assemble')
+  assert.ok(assemble, '没有注册 system-prompt/assemble 处理器')
+
+  const assembly = { contexts: [] }
+  await assemble.fn(assembly, {}, async () => assembly)
+  const supervisor = assembly.contexts.find((entry) => entry.name === 'project-docs-supervisor')
+  assert.ok(
+    supervisor,
+    `系统提示缺少监督段；实际：${assembly.contexts.map((entry) => entry.name).join(', ') || '(空)'}`,
+  )
+  assert.match(supervisor.text, /子 agent 预算 3\/4/, `未带出用量；实际：${supervisor.text.slice(0, 400)}`)
+  assert.match(supervisor.text, /child-0/)
+  assert.match(supervisor.text, /复用/)
+})
+
+/* --------------------------------------- 4d. doc tree tab and slim layout */
+
+await test('文档树标签页、三种看法与样式都齐备', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+  assert.match(text, /function DocTreeTab\(/, '缺少 DocTreeTab 组件')
+  assert.match(text, /\[\s*'tree',\s*t\('tab\.tree'\)/, '标签栏没有加入「文档树」')
+  for (const mode of ['tree', 'grid', 'recent']) {
+    assert.match(text, new RegExp(`modeButton\\('${mode}'`), `缺少 ${mode} 视图入口`)
+  }
+  for (const key of ['tree.search', 'tree.mode.tree', 'tree.mode.grid', 'tree.mode.recent', 'tree.pick', 'tree.readonly']) {
+    const hits = text.split(`'${key}'`).length - 1
+    assert.ok(hits >= 2, `i18n 缺 ${key}（中英应各一份，实际 ${hits} 处）`)
+  }
+  // 用到的类名必须在 CSS 里有规则，否则这一页渲染出来是裸的
+  for (const name of [
+    'pd-tree-pane',
+    'pd-tree-browser',
+    'pd-tree-toolbar',
+    'pd-tree-search',
+    'pd-tree-modes',
+    'pd-tree-folder-head',
+    'pd-tree-caret',
+    'pd-tree-count',
+    'pd-tree-leaf',
+    'pd-tree-leaf-name',
+    'pd-tree-leaf-meta',
+    'pd-tree-day-head',
+    'pd-tree-grid',
+    'pd-tree-grid-head',
+    'pd-tree-cards',
+    'pd-tree-card',
+    'pd-tree-card-name',
+    'pd-tree-card-kind',
+    'pd-tree-card-meta',
+    'pd-tree-preview',
+  ]) {
+    assert.ok(text.includes(`.${name} {`), `样式缺少 .${name}`)
+  }
+})
+
+await test('固定占用被收紧（侧栏 244→208，文档列 236→196）', async () => {
+  // 依据：1440 宽窗口里 244 + 236 = 480px 常驻，占三分之一，且项目列与文档列是
+  // 两级纵向重复。收紧后 208 + 196 = 404px，把省下的横向空间让给正文。
+  const { readFile } = await import('node:fs/promises')
+  const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.match(text, /\.pd-side \{ width: 208px/, '侧栏宽度未收紧到 208px')
+  assert.match(text, /\.pd-doclist \{ width: 196px/, '文档列宽度未收紧到 196px')
+  assert.ok(!/width: 244px/.test(text), '还残留 244px 的旧宽度')
 })
 
 /* --------------------------------------------------- 5. cleanup contract */
