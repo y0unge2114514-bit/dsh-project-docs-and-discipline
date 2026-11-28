@@ -452,6 +452,36 @@ await test('固定占用被收紧（侧栏 244→208，文档列 236→196）', 
   assert.ok(!/width: 244px/.test(text), '还残留 244px 的旧宽度')
 })
 
+await test('项目栏按文件夹分组，并给出文件夹/列表/最近三种看法与收起按钮', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+  // 三种看法的入口与折叠结构
+  for (const view of ['folder', 'list', 'recent']) {
+    assert.match(text, new RegExp(`\\['${view}', t\\('projects\\.view\\.${view}'\\)\\]`), `缺少 ${view} 看法入口`)
+  }
+  for (const name of ['pd-side-head', 'pd-side-views', 'pd-proj-group', 'pd-proj-group-head', 'pd-proj-caret', 'pd-proj-count']) {
+    assert.ok(text.includes(`.${name} {`), `样式缺少 .${name}`)
+  }
+  // 收起项目栏的开关：侧栏必须真的能被关掉，而不只是画一个按钮
+  assert.match(text, /sideOpen\s*\?\s*h\(\s*'aside'/, '侧栏没有受 sideOpen 控制')
+  assert.match(text, /onClick: \(\) => setSideOpen\(!sideOpen\)/, '缺少收起/展开项目栏的按钮')
+
+  // i18n 中英各一份
+  for (const key of [
+    'projects.view.folder',
+    'projects.view.list',
+    'projects.view.recent',
+    'projects.folder.other',
+    'projects.side.hide',
+    'projects.side.show',
+    'projects.side.title',
+  ]) {
+    const hits = text.split(`'${key}'`).length - 1
+    assert.ok(hits >= 2, `i18n 缺 ${key}（中英应各一份，实际 ${hits} 处）`)
+  }
+})
+
 /* --------------------------------------------------- 5. cleanup contract */
 
 await test('effect 都返回了可清理的函数或 undefined', async () => {
