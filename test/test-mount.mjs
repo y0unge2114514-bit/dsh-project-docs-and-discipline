@@ -318,6 +318,50 @@ await test('客户端面板带有版本徽章与拉取按钮', async () => {
   assert.match(text, /apiGet\('version'\)/, '面板没有调用版本接口')
 })
 
+await test('客户端会上报自己的构建号，宿主能把它记下来', async () => {
+  // WHY: 改了 lib/client.js 之后，浏览器/桌面窗口可能仍在跑旧 bundle（缓存、
+  // 未重载、或宿主按旧 rev 服务）。只看磁盘文件无法判断窗口里到底是哪一版，
+  // 于是让客户端主动上报构建号：文件里有了记录，才证明「窗口执行的是这版代码」。
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-beacon-'))
+  try {
+    const { ctx, routes } = fakeCtx()
+    plugin.apply(ctx, { storeDir: dir })
+    const prefix = routes.find((route) => route.path === '/project-docs')
+    const calls = []
+    const request = {
+      method: 'POST',
+      url: '/project-docs/api/beacon',
+      headers: { 'sec-fetch-site': 'same-origin', 'x-project-docs': '1' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(JSON.stringify({ build: 'build-test-1', surface: 'desktop' }))
+      },
+    }
+    const response = {
+      statusCode: 0,
+      setHeader() {},
+      end(text) { calls.push({ status: this.statusCode, text }) },
+    }
+    await prefix.handler(request, response)
+    assert.equal(response.statusCode, 200, `上报应返回 200，实际 ${response.statusCode}`)
+    const log = await readFile(join(dir, '.client-build.jsonl'), 'utf8')
+    assert.match(log, /build-test-1/, '宿主没有把构建号写进 .client-build.jsonl')
+    assert.match(log, /desktop/, '宿主没有记下客户端形态')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('客户端源码里带着可上报的构建号', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.match(text, /CLIENT_BUILD/, '客户端缺少 CLIENT_BUILD 常量')
+  assert.match(text, /apiPost\('beacon'/, '客户端没有上报构建号')
+  assert.match(text, /c-\$\{CLIENT_BUILD\}/, '面板没有显示构建号')
+})
+
 /* ---------------------------------- 4c. subagent budget reaches the prompt */
 
 await test('系统提示带出子 agent 用量与复用提示', async () => {
