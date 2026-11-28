@@ -14,7 +14,10 @@
 | **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
 | **子 agent 预算** | 按 cwd 统计存活子 agent，临近/达到上限时在系统提示里点名可复用的那些（默认开启，上限 4） |
 | **文档树视图** | 「文档」页左栏一键切换 `列表 / 卡片 / 按天`；另有独立「文档树」标签页（可折叠文件夹 + 搜索 + 只读预览） |
-| **项目列表三种看法** | 左侧项目竖列按 `root` 父目录自动归组（`文件夹 / 列表 / 最近`），组可折叠，项目栏可整体收起把空间让给正文 |
+| **项目列表三种看法** | 左侧项目竖列三种看法（`文件夹 / 列表 / 最近`）；「文件夹」按 `root` 完整路径**逐级嵌套**（`<盘符>\<区>\<项目组>\<项目>`），单链目录自动压平但保留盘符，每级可折叠，项目栏可整体收起把空间让给正文 |
+| **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
+| **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
+| **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
 | **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、22 套回归测试 |
 
 ## 安装
@@ -38,6 +41,8 @@ plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-do
     sleepGuard: true
     askGuard: true
     estimateGate: true
+    projectBinding: true   # 首次写操作前确认项目归属；false 关闭
+    subagentTeam: true     # 子 agent 预算提示（默认开，上限 4；只提醒，不创建/销毁）
 ```
 
 完整配置项见 [配置](#配置)。卸载用插件管理器的 `remove_bundle`。
@@ -49,7 +54,7 @@ plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-do
 **对 Agent**：新会话会自动获得两个工具与一段纪律提示——
 
 - `project_docs`（读）：`list_projects` / `list_docs` / `read_doc` / `search_docs` / `list_messages` / `find_tools` / `list_claims`
-- `project_docs_write`（写）：`write_doc` / `append_doc` / `post_message` / `register_tool` / `create_project` / `claim_work` / `release_claim` / `verify_deliverable` / `trace_report` / `bundle_check`
+- `project_docs_write`（写）：`write_doc` / `append_doc` / `post_message` / `register_tool` / `create_project` / `bind_project` / `claim_work` / `release_claim` / `verify_deliverable` / `trace_report` / `bundle_check`
 - `kb`（统一信息库）：`status` / `list` / `get` / `history` / `view` / `create_resource` / `record_change` / `audit` / `gate` / `refresh_views`
 
 ## 数据布局
