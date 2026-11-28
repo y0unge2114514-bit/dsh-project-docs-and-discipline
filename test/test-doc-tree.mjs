@@ -241,6 +241,63 @@ await test('未选中文档时右侧是提示，不是空白', async () => {
   assert.ok(text.includes('tree.pick.hint'), '缺少只读说明')
 })
 
+/* ------------------------------------------- 文档页自带的视图切换 */
+
+/** DocTab 也需要一个干净实例；它比 DocTreeTab 多几个 state，替身照样够用。 */
+function makeDocTab() {
+  const runtime = createRuntime()
+  const plugin = spec.factory((name) => {
+    if (name === 'react') return runtime.React
+    throw new Error(`client.js 请求了未预期的模块：${name}`)
+  })
+  const component = plugin.__test?.DocTab
+  return { component, render: (props = baseProps) => runtime.render(component, props) }
+}
+
+await test('文档页左栏有三个视图切换按钮', async () => {
+  const tab = makeDocTab()
+  const view = tab.render()
+  const buttons = byClass(view, 'pd-doclist-views')[0]
+  assert.ok(buttons, '左栏头部没有 pd-doclist-views 这一排切换按钮')
+  const labels = buttons.children.map((child) => textOf(child).trim())
+  assert.deepEqual(labels, ['docs.view.list', 'docs.view.card', 'docs.view.day'], `切换按钮不对：${labels.join(',')}`)
+})
+
+await test('默认是列表，点「卡片」后换成一格格的卡片', async () => {
+  const tab = makeDocTab()
+  const first = tab.render()
+  assert.equal(byClass(first, 'pd-docitem').length, 3, '默认列表应列出全部 3 份文档')
+  assert.equal(byClass(first, 'pd-tree-card').length, 0, '默认不该出现卡片')
+
+  buttonByText(first, 'docs.view.card').props.onClick()
+  const second = tab.render()
+  assert.equal(byClass(second, 'pd-tree-card').length, 3, `切到卡片应渲染 3 张，实际 ${byClass(second, 'pd-tree-card').length}`)
+  assert.equal(byClass(second, 'pd-docitem').length, 0, '卡片视图不该再渲染列表行')
+  assert.ok(textOf(second).includes('项目说明'), '卡片里也要有标题')
+})
+
+await test('点「按天」后按日期分组倒序', async () => {
+  const tab = makeDocTab()
+  buttonByText(tab.render(), 'docs.view.day').props.onClick()
+
+  const second = tab.render()
+  const days = byClass(second, 'pd-tree-day-head').map((element) => textOf(element).trim())
+  assert.deepEqual(days, ['2026-11-27', '2026-11-26', '2026-11-25'], `日期分组不对：${days.join(',')}`)
+  assert.equal(byClass(second, 'pd-tree-leaf').length, 3, '按天视图也要列出全部 3 份')
+})
+
+await test('切换按钮自身标出当前选中的是哪一个', async () => {
+  const tab = makeDocTab()
+  buttonByText(tab.render(), 'docs.view.day').props.onClick()
+
+  const second = tab.render()
+  const active = byClass(second, 'pd-doclist-views')[0].children.filter(
+    (child) => child.props['data-active'] === 'true',
+  )
+  assert.equal(active.length, 1, `同一时刻只该有一个按钮处于选中态，实际 ${active.length}`)
+  assert.equal(textOf(active[0]).trim(), 'docs.view.day', '选中的应是「按天」')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {
