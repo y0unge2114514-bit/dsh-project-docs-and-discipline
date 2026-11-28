@@ -706,6 +706,24 @@ await check('writeDoc 的锁不阻塞其它文档', async () => {
   }
 })
 
+await check('总览标记写入后能读回，且再次 createProject 不会把它写丢', async () => {
+  // 总览项目的 root 是十几个项目的父目录。归属判定要靠这个标记兜底（路径推断
+  // 依赖别的项目也登记了 root，缺一个就失效）；而 createProject 是同一个项目
+  // 反复被编辑的入口，它若只写 title/root/summary，标记会在第一次改标题时消失。
+  await store.createProject(root, { id: 'overview-mark', title: 'Overview', root: '/tmp/all' })
+  const file = `${root}/projects/overview-mark/project.json`
+  const raw = JSON.parse(await fs.readFile(file, 'utf8'))
+  raw.overview = true
+  await fs.writeFile(file, `${JSON.stringify(raw, null, 2)}\n`)
+  const listed = (await store.listProjects(root)).find((item) => item.id === 'overview-mark')
+  assert.equal(listed.overview, true, 'listProjects 没有把 overview 标记透出来')
+
+  await store.createProject(root, { id: 'overview-mark', title: 'Overview renamed', root: '/tmp/all' })
+  const after = (await store.listProjects(root)).find((item) => item.id === 'overview-mark')
+  assert.equal(after.overview, true, 'createProject 覆盖 meta 时把总览标记写丢了')
+  assert.equal(after.title, 'Overview renamed')
+})
+
 await fs.rm(root, { recursive: true, force: true })
 
 for (const name of passed) console.log(`PASS ${name}`)

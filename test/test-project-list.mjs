@@ -190,6 +190,83 @@ await test('活动时间取人类留言与 Agent 留言里较晚的那条', asyn
   assert.equal(api.projectActivity(project('b', 'B', DRIVE_D + win('work', 'b'))), '')
 })
 
+/* ------------------------------------------------------- 多层目录树 */
+
+const findChild = (node, label) => node.children.find((child) => child.label === label)
+
+await test('多层目录树与路径切分函数都从客户端导出了', async () => {
+  assert.equal(typeof api.projectTree, 'function', 'projectTree 没有被导出')
+  assert.equal(typeof api.folderSegments, 'function', 'folderSegments 没有被导出')
+  assert.deepEqual(api.folderSegments(project('a', 'A', DRIVE_D + win('work', 'x', 'y'))), [
+    'D:',
+    'work',
+    'x',
+  ])
+  assert.deepEqual(api.folderSegments(project('b', 'B', DRIVE_D)), [], '盘符根没有可归的目录')
+})
+
+await test('按完整路径逐级嵌套，而不是只分一层', async () => {
+  const tree = api.projectTree([
+    project('a', 'A', DRIVE_D + win('work', 'decks', 'a')),
+    project('b', 'B', DRIVE_D + win('work', 'decks', 'b')),
+    project('c', 'C', DRIVE_D + win('work', 'video', 'c')),
+  ])
+  const drive = tree.children[0]
+  assert.equal(drive.label, 'D:', '最外层应是盘符')
+  assert.equal(drive.depth, 1)
+  const work = findChild(drive, 'work')
+  assert.ok(work, '第二层应是 work')
+  assert.equal(work.depth, 2)
+  assert.deepEqual(
+    work.children.map((child) => child.label),
+    ['decks', 'video'],
+    '第三层按目录名排序',
+  )
+  const decks = findChild(work, 'decks')
+  assert.deepEqual(
+    decks.projects.map((item) => item.id),
+    ['a', 'b'],
+  )
+  assert.equal(decks.count, 2)
+  assert.equal(work.count, 3, '父目录要累计子孙项目数')
+  assert.equal(drive.count, 3)
+})
+
+await test('只含一个孩子的中间目录被压平成一个标签（盘符仍保留）', async () => {
+  const tree = api.projectTree([project('a', 'A', DRIVE_D + win('work', 'deep', 'proj'))])
+  const drive = tree.children[0]
+  assert.equal(drive.label, 'D:', '盘符层不能被压平，否则看不出项目在哪个盘')
+  const only = drive.children[0]
+  assert.equal(only.label, win('work', 'deep'), '一长串单孩子目录应合并展示')
+  assert.deepEqual(
+    only.projects.map((item) => item.id),
+    ['a'],
+  )
+})
+
+await test('没有可用目录的项目进 loose，不进树里', async () => {
+  const tree = api.projectTree([
+    project('a', 'A', DRIVE_D),
+    project('b', 'B', ''),
+    project('c', 'C', DRIVE_D + win('work', 'c')),
+  ])
+  assert.deepEqual(
+    tree.loose.map((item) => item.id),
+    ['a', 'b'],
+    '盘符根与空 root 应进未归类',
+  )
+  assert.equal(tree.children.length, 1)
+})
+
+await test('树节点上的总计累加自身与子目录的项目', async () => {
+  const tree = api.projectTree([
+    project('a', 'A', DRIVE_D + win('work', 'x', 'a'), { counts: { project: 2, collab: 1, tools: 3 } }),
+    project('b', 'B', DRIVE_D + win('work', 'x', 'b'), { counts: { project: 1, collab: 2, tools: 1 } }),
+  ])
+  const top = tree.children[0]
+  assert.deepEqual(top.totals, { docs: 6, notes: 0, tools: 4 })
+})
+
 /* ------------------------------------------------------------- 汇总 */
 
 console.log(`\n${passed} passed, ${failed} failed`)

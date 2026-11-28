@@ -159,5 +159,13 @@ await test('拦截文案里带着可直接复制的选项和登记方法', () =>
   assert.equal(questionText(plan).split('\n').length, 1 + plan.options.length)
 })
 
+await test('显式总览标记即使没有别的项目登记 root 也算总览', () => {
+  const overviewOnly = [{ id: 'overview', title: '总览', root: win('deckDir'), overview: true }]
+  assert.equal(isOverviewProject(overviewOnly[0], overviewOnly), true)
+  const verdict = bindingVerdict({ cwd: win('deckDir'), projects: overviewOnly })
+  assert.equal(verdict.state, 'ask', '标记为总览的项目不能被当成唯一归属直接放行')
+  assert.equal(verdict.reason, 'overview_only')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed > 0 ? 1 : 0)
