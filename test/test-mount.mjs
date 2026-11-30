@@ -403,6 +403,19 @@ await test('项目确认：写工具声明了 bind_project 动作', async () => 
   assert.match(schema, /bind_project/, 'parameters 里没有 bind_project，模型不会知道有这个动作')
 })
 
+await test('Host 构建号：读工具能自报运行中进程加载的 build 与功能开关', async () => {
+  const { ctx, registered } = fakeCtx()
+  plugin.apply(ctx, {})
+  const readTool = registered.get('project_docs')
+  const schema = JSON.stringify(readTool.parameters)
+  assert.match(schema, /"status"/, 'parameters 里没有 status 动作，没法自查 Host 是否重启过')
+  const status = await readTool.execute({ action: 'status' })
+  assert.match(status.host_build, /^\d{8}-\d+$/, 'status 没给出构建号')
+  assert.equal(status.host_banner.includes(String(process.pid)), true, 'status 没给出进程 pid')
+  assert.match(status.features, /项目归属确认：开/, 'status 没报告生效的功能开关')
+  assert.equal(['match', 'mismatch', 'unknown'].includes(status.build_match), true, 'build_match 取值异常')
+})
+
 await test('客户端源码里带着可上报的构建号', async () => {
   const { readFile } = await import('node:fs/promises')
   const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
