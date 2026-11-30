@@ -18,7 +18,7 @@
 | **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
 | **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
 | **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、23 套回归测试 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、24 套回归测试 |
 
 ## 安装
 
@@ -43,6 +43,7 @@ plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-do
     estimateGate: true
     projectBinding: true   # 首次写操作前确认项目归属；false 关闭
     subagentTeam: true     # 子 agent 预算提示（默认开，上限 4；只提醒，不创建/销毁）
+longCommandGuard: true # 长命令前台阻塞打回；false 关闭
 ```
 
 完整配置项见 [配置](#配置)。卸载用插件管理器的 `remove_bundle`。
@@ -189,6 +190,26 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 
 关闭这个门禁：`projectBinding: false`。
 
+## 长命令不要占前台
+
+预计会跑超过 30 秒的命令（装依赖、构建、跑整套测试、克隆仓库、容器、批量复制、转码）应当带 `run_in_background: true` 发出去，再用 `job_output` 取结果；确知是秒级的命令也建议带 `timeoutMs: 30000` 兜底——`pwsh` / `bash` 的超时到点会把命令**移入后台 job**，不会杀掉进程。
+
+前台被一条长命令占住的那段时间里，人类无法插话提问，只能强制终止任务。插件在这里能做两件事：把这条写进纪律，以及在调用发出前对明显的前台长命令打回一次（`longCommandGuard`，同一会话只拦一次、重发即放行，避免误伤造成死锁）。
+
+**做不到的部分要说清**：DSH 的工具批量执行器每个 scope 只允许注册一个，原生执行器已经占位（`ctx.tools.setExecutor` 在 `dsh-tools/lib/index.js:600` 抛 `Only one tool executor may be registered in each scope`），插件没法在它外面套一层计时器、到 30 秒自动把调用切到后台。真正的「到点自动转后台」属于 DSH 核心改动，不在插件能力范围内。
+
+### 和超时纪律的分工
+
+两条纪律各管一端，不要混为一谈：
+
+| 纪律 | 管什么 | 判据 | 违规时的打回 |
+| --- | --- | --- | --- |
+| 超时纪律（`timeoutPolicy`） | **效率最优** | 一次调用的 `timeoutMs` 超过 120 秒 | 打回一次，要求先想并发 / 更省的做法，实在要等就压到秒级或转后台 |
+| 长命令纪律（`longCommandGuard`） | **前台可用** | 预计跑超过 30 秒的命令没带后台参数 | 打回一次，要求补 `run_in_background: true` 或 `timeoutMs: 30000` |
+
+- 超时纪律负责「别用分钟级超时把等待硬扛过去」；长命令纪律负责「别让一条命令占住整个回合，人类随时能插话」。两条的第 3 条建议都指向同一个动作：**转后台**。
+- 后台化不等于可以随便等：转后台之后应当继续推进别的步骤，最后再回来取结果。
+
 ## 编程纪律
 
 插件通过 `ctx.systemPrompt.section()` 给每个会话注入纪律段落，并通过 `tools.guard()` 与回合边界事件强制执行。要点：
@@ -200,6 +221,7 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
   - **但登记不等于成立**：它只核对你贴的证据文字里有没有写全这几类要素，无法判断内容真假。一段措辞漂亮的编造同样能通过。通过只说明记录完整，从不说明交付是真的——汇报时请自己说明证据是自陈的。
 - **同一个坑不许撞两次** —— 同种失败连续 2 次触发断路器，须用 `trace_report` 提交消费端调用栈才解锁
 - **等待不是推进** —— 超时参数过大会被拒；命令内前台 `sleep` 超过 5 秒会被拒
+- **长命令不要占前台** —— 预计超 30 秒的命令带 `run_in_background`，否则被打回一次；超时纪律管效率，这条管前台可用
 - **按规模决定计划** —— ≤5 分钟直接做、5–20 分钟先展示计划、>20 分钟等批准
 - **提问要好答** —— 必须带选项，一次 1–3 个，推荐项在前
 
@@ -218,7 +240,7 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 ## 自检工具
 
 ```bash
-npm test                  # 23 套测试，421 项
+npm test                  # 24 套测试，436 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -269,6 +291,8 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `breakerDebug` | `false` | 把拦截详情写入 trace 文件 |
 | `subagentTeam` | `true` | 子 agent 预算提示；`false` 关闭，`{ enabled, limit }` 调整（limit 默认 4，夹在 1–32） |
 | `projectBinding` | `true` | 首次写操作前强制确认项目归属；`false` 关闭 |
+| `longCommandGuard` | `true` | 预计超过 30 秒的前台命令被打回一次，要求改带 `run_in_background` 或 `timeoutMs: 30000`；`false` 关闭 |
+| `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组），用于补漏或减误伤 |
 
 ## 目录
 
@@ -296,7 +320,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  23 套测试，421 项
+test/                  24 套测试，436 项
 docs/                  实现记录与详细纪律
 ```
 

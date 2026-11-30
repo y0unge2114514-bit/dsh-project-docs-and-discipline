@@ -217,6 +217,65 @@ await test('guard 对写工具也不抛异常', async () => {
   }
 })
 
+/* ------------------------------------- 3b. long command guard is wired */
+// The long-command gate exists so a slow foreground command cannot hold the whole
+// turn hostage. These two cases pin the wiring (not just the pure logic): the guard
+// must actually be registered, must fire on a naked `npm install`, and must stay out
+// of the way once the caller passes the background parameter.
+function longCommandVerdict(guards, execution) {
+  const messages = []
+  for (const guard of guards) {
+    const result = guard(execution)
+    if (typeof result === 'string' && result.includes('长命令')) messages.push(result)
+  }
+  return messages
+}
+
+await test('长命令门禁：前台 npm install 被打回并给出后台改法', async () => {
+  const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long' } })
+  plugin.apply(ctx, {})
+  const messages = longCommandVerdict(guards, {
+    name: 'pwsh',
+    callId: 'call-long',
+    arguments: { command: 'npm install' },
+    agent: { id: 'agent-long', steer() {} },
+  })
+  assert.ok(messages.length > 0, '前台 npm install 没有被任何 guard 打回')
+  assert.match(messages[0], /run_in_background: true/, messages[0])
+  assert.match(messages[0], /timeoutMs: 30000/, messages[0])
+})
+
+await test('长命令门禁：带 run_in_background 或 30 秒超时后放行', async () => {
+  const cases = [
+    { command: 'npm install', run_in_background: true },
+    { command: 'pnpm build', timeoutMs: 30000 },
+    { command: 'git status' },
+  ]
+  for (const args of cases) {
+    const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-ok' } })
+    plugin.apply(ctx, {})
+    const messages = longCommandVerdict(guards, {
+      name: 'pwsh',
+      callId: 'call-long-ok',
+      arguments: args,
+      agent: { id: 'agent-long-ok', steer() {} },
+    })
+    assert.deepEqual(messages, [], `不该打回：${JSON.stringify(args)}`)
+  }
+})
+
+await test('长命令门禁：longCommandGuard: false 时完全关闭', async () => {
+  const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-off' } })
+  plugin.apply(ctx, { longCommandGuard: false })
+  const messages = longCommandVerdict(guards, {
+    name: 'pwsh',
+    callId: 'call-long-off',
+    arguments: { command: 'npm install' },
+    agent: { id: 'agent-long-off', steer() {} },
+  })
+  assert.deepEqual(messages, [], '关掉开关后仍在打回')
+})
+
 /* ------------------------------------------------- 4. guards fail open */
 
 await test('guard 内部抛错时放行本次调用（fail-open）', async () => {
