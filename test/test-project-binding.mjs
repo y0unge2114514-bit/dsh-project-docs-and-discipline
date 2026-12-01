@@ -20,6 +20,10 @@ const {
   questionText,
   bindingMessage,
   fallbackProjects,
+  writeTargetVerdict,
+  targetMismatchMessage,
+  rootOverlapVerdict,
+  rootOverlapMessage,
   BINDING_NONE,
 } = mod
 
@@ -73,11 +77,14 @@ await test('目录里同时有总览项目和具体项目时，两者被分开',
   assert.deepEqual(parents.map((entry) => entry.id), ['deck'])
 })
 
-await test('只有一个项目覆盖当前目录时，不需要问', () => {
+await test('唯一匹配也要问一次：目录像哪个项目不等于人类已经确认', () => {
   const verdict = bindingVerdict({ cwd: win('soloDir', 'src'), projects })
-  assert.equal(verdict.state, 'ok')
-  assert.equal(verdict.bound.id, 'solo')
+  assert.equal(verdict.state, 'ask', '唯一匹配不再是静默放行：没确认过就必须问')
   assert.equal(verdict.reason, 'unique_match')
+  assert.equal(verdict.candidates[0].id, 'solo')
+  const plan = questionPlan(verdict)
+  assert.match(plan.options[0].label, /solo/)
+  assert.match(plan.options[0].label, /推荐/)
 })
 
 await test('当前目录只落在总览项目里时必须问，选项是它下面的具体项目', () => {
@@ -165,6 +172,44 @@ await test('显式总览标记即使没有别的项目登记 root 也算总览',
   const verdict = bindingVerdict({ cwd: win('deckDir'), projects: overviewOnly })
   assert.equal(verdict.state, 'ask', '标记为总览的项目不能被当成唯一归属直接放行')
   assert.equal(verdict.reason, 'overview_only')
+})
+
+await test('写入目标校验：只许写已绑定的那个项目', () => {
+  // 没绑定、或人类选了「不建文档」时不拦（后者本来就该被别的门禁拦住写操作）。
+  assert.equal(writeTargetVerdict({ project: 'kid-b' }).state, 'ok')
+  assert.equal(writeTargetVerdict({ project: 'kid-b', binding: { projectId: BINDING_NONE } }).state, 'ok')
+  // 与绑定一致：放行；缺 project 参数（如 list_docs）也放行。
+  assert.equal(writeTargetVerdict({ project: 'kid-b', binding: { projectId: 'kid-b' } }).state, 'ok')
+  assert.equal(writeTargetVerdict({ binding: { projectId: 'kid-b' } }).state, 'ok')
+  // 绑了 A 却写 B：正是「新项目文档与旧项目耦合」的入口，必须拦。
+  const mismatch = writeTargetVerdict({ project: 'deck', binding: { projectId: 'kid-b' } })
+  assert.equal(mismatch.state, 'mismatch')
+  assert.equal(mismatch.bound, 'kid-b')
+  assert.equal(mismatch.target, 'deck')
+  const message = targetMismatchMessage(mismatch)
+  assert.match(message, /写入目标/)
+  assert.match(message, /kid-b/)
+  assert.match(message, /deck/)
+  assert.match(message, /bind_project/)
+})
+
+await test('新建项目的 root 不许和已有具体项目重叠', () => {
+  // 等于别人：撞车。
+  assert.equal(rootOverlapVerdict({ root: win('soloDir'), projects }).state, 'overlap')
+  // 在别人里面：撞车（这就是「新项目 root 指向旧项目目录」）。
+  assert.equal(rootOverlapVerdict({ root: win('soloDir', 'sub'), projects }).state, 'overlap')
+  // 包含别人：也撞车，等于把别人的项目吞进自己的 root。
+  assert.equal(rootOverlapVerdict({ root: ROOT, projects }).state, 'overlap')
+  // 独立的目录：放行。
+  assert.equal(rootOverlapVerdict({ root: win('freshDir'), projects }).state, 'ok')
+  // 总览项目下面的新目录是正常情况，不算撞车。
+  assert.equal(rootOverlapVerdict({ root: win('deckDir', 'c'), projects }).state, 'ok')
+  // 空 root 不拦（新建时可能是空，后面才填）。
+  assert.equal(rootOverlapVerdict({ root: '', projects }).state, 'ok')
+  const overlap = rootOverlapVerdict({ root: win('soloDir', 'sub'), projects })
+  const message = rootOverlapMessage(overlap)
+  assert.ok(message.includes('root'), '说明里要点明是 root 撞车')
+  assert.match(message, /solo/)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

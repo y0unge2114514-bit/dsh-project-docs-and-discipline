@@ -612,6 +612,62 @@ await test('effect 都返回了可清理的函数或 undefined', async () => {
   assert.ok(effects.every((label) => typeof label === 'string'), '有 effect 缺 label')
 })
 
+await test('新建项目：root 撞上已有项目会被拒绝，成功时自动绑定到新项目', async () => {
+  // WHY: 实测事故——新项目 root 指进了旧项目目录，两个项目在磁盘上叠成一层，
+  // 文档开始互相引用。新建项目本身就是「人类已经确认这次属于哪个项目」，
+  // 所以创建成功要顺手把会话绑过去，下一次写才不会又落到旧项目上。
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-root-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-root' }, sessions: { 'agent-root': { header: { cwd: 'D:\\work' } } } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    const SEP = String.fromCharCode(92)
+    const workDir = 'D:' + SEP + 'work'
+    const oldRoot = workDir + SEP + 'old'
+    await writeTool.execute({ action: 'create_project', id: 'old-one', title: 'Old', root: oldRoot })
+    await assert.rejects(
+      () => writeTool.execute({ action: 'create_project', id: 'new-one', title: 'New', root: oldRoot + SEP + 'inside' }),
+      /新建项目门禁|root_overlap|old-one/,
+      'root 落在旧项目目录里必须被拒绝',
+    )
+    const created = await writeTool.execute({ action: 'create_project', id: 'fresh-one', title: 'Fresh', root: workDir + SEP + 'fresh' })
+    assert.equal(created.project.id, 'fresh-one')
+    const bindings = await readFile(join(dir, 'bindings.json'), 'utf8')
+    assert.match(bindings, /"projectId": "fresh-one"/, '建完项目没有把会话绑过去，下一次写还会乱落')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('写入目标：绑定了 A 却写 B 会被门禁拦下', async () => {
+  // WHY: 只校验 cwd 归属是不够的——绑定只说明「本会话属于 A」，不说明「这次调用写哪」。
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-target-'))
+  try {
+    const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'agent-target' }, sessions: { 'agent-target': { header: { cwd: 'D:\\work' } } } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    await writeTool.execute({ action: 'create_project', id: 'bound-a', title: 'A', root: 'D:\\work\\a' })
+    await writeTool.execute({ action: 'create_project', id: 'other-b', title: 'B', root: 'D:\\work\\b' })
+    await writeTool.execute({ action: 'bind_project', project: 'bound-a' })
+    const verdicts = guards
+      .map((guard) => guard({ agent: { id: 'agent-target' }, name: 'project_docs_write', arguments: { action: 'write_doc', project: 'other-b' } }))
+      .filter((message) => typeof message === 'string')
+    assert.ok(verdicts.some((message) => /写入目标门禁/.test(message)), `绑定 A 写 B 没有被拦：${JSON.stringify(verdicts)}`)
+    const sameTarget = guards
+      .map((guard) => guard({ agent: { id: 'agent-target' }, name: 'project_docs_write', arguments: { action: 'write_doc', project: 'bound-a' } }))
+      .filter((message) => typeof message === 'string' && /写入目标门禁/.test(message))
+    assert.equal(sameTarget.length, 0, '写自己绑定的项目不该被写入目标门禁拦')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {

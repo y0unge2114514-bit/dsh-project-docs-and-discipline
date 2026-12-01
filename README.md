@@ -182,11 +182,17 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 
 `bind_project` 把答案写进 `<store>/.dsh-docs/bindings.json`（按 agent 记录，含 cwd 与时间戳），之后本会话不再被问。判定规则：
 
-- 当前目录**唯一**落在一个非总览项目里 → 直接放行，不打扰
+- **唯一匹配也照样问一次**：目录落在一个非总览项目里只是路径推断，不等于人类说过「就是它」；实测放过这一步时，agent 挑了不相干的项目，还在它上面又建了一个新项目
 - 落在「总览」项目里（它的 root 是别的项目的父目录）或同时落进多个项目 → 发问，选项取它下面的具体项目
 - 什么都没匹配上 → 用最近留言最多的几个项目当选项
 - 已登记的项目后来被删了 → 退回发问，不静默放行
 - 子 agent、没有 cwd 的会话不打扰
+
+绑定之后还有两道校验，防止「绑了 A 却往 B 里写」：
+
+- **写入目标校验**：`project_docs_write` 的 `project` 与会话绑定不一致 → 拦下（先 `bind_project` 切过去，或把目标改回绑定项目）。不带 `project` 的动作不拦
+- **新建项目不许踩在旧项目上**：`create_project` 的 `root` 与任何具体项目相同、在其内部、或包住它 → 拒绝（`root_overlap`）；「总览」项目之下建独立项目是正常情况，不算撞车
+- 建项目成功后会**自动把本会话绑定到新项目**（建项目本身就是人类确认归属的答案）
 
 关闭这个门禁：`projectBinding: false`。
 
@@ -240,7 +246,7 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 ## 自检工具
 
 ```bash
-npm test                  # 24 套测试，436 项
+npm test                  # 24 套测试，440 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -320,7 +326,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  24 套测试，436 项
+test/                  24 套测试，440 项
 docs/                  实现记录与详细纪律
 ```
 
