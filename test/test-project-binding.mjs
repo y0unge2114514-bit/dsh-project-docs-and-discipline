@@ -212,5 +212,20 @@ await test('新建项目的 root 不许和已有具体项目重叠', () => {
   assert.match(message, /solo/)
 })
 
+await test('项目库为空时，问题里必须给出「新建项目」这条出路', () => {
+  // WHY: 另一台设备上，agent 在空库环境里被门禁问住，问题里只有「不建文档/自己填」，
+  // 它没有建库入口，只能退成「本次不建文档」。空库时「新建项目」必须是可选项。
+  const verdict = bindingVerdict({ cwd: win('nowhere'), projects: [], binding: undefined, recent: [] })
+  assert.equal(verdict.state, 'ask', '空库时仍要问，不能静默猜')
+  const plan = questionPlan(verdict)
+  const labels = plan.options.map((option) => option.label)
+  assert.ok(
+    labels.some((label) => label.includes('新建项目')),
+    `候选为空时必须给「新建项目」的出路，实际选项：${labels.join(' / ')}`,
+  )
+  const message = bindingMessage({ verdict, plan })
+  assert.ok(message.includes('create_project'), '拦截文案要教清楚用 create_project 建项目')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed > 0 ? 1 : 0)

@@ -828,6 +828,36 @@ await test('写入目标：绑定了 A 却写 B 会被门禁拦下', async () =>
   }
 })
 
+await test('全新机器：无项目、无绑定也能建项目，建完自动绑定不再问', async () => {
+  // WHY: 另一台设备的 agent 报告说「门禁不给建库入口」，只能退到「不建文档」。
+  // 根因是引导路径自己把引导路径拦住了：create_project 被拦 → 永远建不出项目。
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-fresh-'))
+  try {
+    const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'agent-fresh' }, sessions: { 'agent-fresh': { header: { cwd: 'D:\\elsewhere' } } } })
+    plugin.apply(ctx, { storeDir: dir })
+    const gateOf = (args) =>
+      guards
+        .map((guard) => guard({ agent: { id: 'agent-fresh' }, name: 'project_docs_write', arguments: args }))
+        .filter((message) => typeof message === 'string' && /项目确认门禁/.test(message))
+    // 空库 + 未绑定：普通写操作必须先问，而且问题里要给出「新建项目」这条出路。
+    const asked = gateOf({ action: 'write_doc', project: 'brand-new', kind: 'project', name: 'PROJECT.md' })
+    assert.equal(asked.length, 1, '空库且未绑定时，普通写操作必须先问项目')
+    assert.match(asked[0], /新建项目/, '问题里必须给「新建项目」的选项，否则 agent 只能乱挑一个已有项目')
+    assert.match(asked[0], /create_project/, '拦截文案要教清楚怎么建项目')
+    // 但 create_project 自己不能被拦，否则永远建不出项目（引导路径互锁）。
+    assert.equal(gateOf({ action: 'create_project', id: 'brand-new', title: '新项目', root: 'D:\\work\\z' }).length, 0, 'create_project 不能被项目归属门禁拦住')
+    const writeTool = registered.get('project_docs_write')
+    await writeTool.execute({ action: 'create_project', id: 'brand-new', title: '新项目', root: 'D:\\work\\z' })
+    // 建完自动绑定，后续写同一个项目不该再问。
+    assert.equal(gateOf({ action: 'write_doc', project: 'brand-new', kind: 'project', name: 'PROJECT.md' }).length, 0, '建完项目应自动绑定，后续写入不再追问')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {
