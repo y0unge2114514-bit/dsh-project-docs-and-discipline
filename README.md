@@ -18,7 +18,7 @@
 | **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
 | **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
 | **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、25 套回归测试 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、27 套回归测试 |
 
 ## 安装
 
@@ -44,6 +44,7 @@ plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-do
     projectBinding: true   # 首次写操作前确认项目归属；false 关闭
     subagentTeam: true     # 子 agent 预算提示（默认开，上限 4；只提醒，不创建/销毁）
 longCommandGuard: true # 长命令前台阻塞打回；false 关闭
+repeatReadGuard: true  # 同一文件没变过就别再读一遍；false 关闭
 compilerFirstGuard: true # 报错后不许逐字读代码；false 关闭
 ```
 
@@ -239,6 +240,39 @@ compilerFirstBlocks: 5     # 两类拦截各自的预算
 
 只对代码文件生效（js/mjs/cjs/ts/tsx/py/json/sh/ps1/go/rs/html/css/yaml…），读 Markdown、日志、配置说明不受影响；`TypeError`、断言失败、测试全绿这类不是语法错误的输出不会触发。
 
+## 重复读取没有信息量
+
+同一份文件、内容没变、中间没有任何写操作——再读一次拿到的字节和上一次完全相同。这是最便宜就能拦住的浪费，而且它不需要等到报错才发生。
+
+插件在 `tools/result` 上记录每次读取的内容摘要（FNV-1a 32 位），因此判断依据不是「文件路径相同」，而是**路径相同且内容摘要也相同**：
+
+| 情况 | 处理 |
+|---|---|
+| 同一文件、内容摘要没变、中间没有写操作 | 第二次读就打回，提示用 `grep` 定位，或看 mtime |
+| 中间发生过 `write` / `edit` / 任何命令 | 记下的摘要作废，放行（内容可能已经变了） |
+| 读的是没读过的文件 | 不拦 |
+
+预算是 **5 次**（`repeatReadBlocks`），用完自动放行。
+
+```yaml
+repeatReadGuard: true   # 同一文件没变过就别再读一遍；false 关闭
+repeatReadBlocks: 5     # 拦截预算
+```
+
+## 工具台账：先度量再优化
+
+「减少工具调用」听起来正确，但没有数字就不知道浪费在哪：是调用次数多，还是单次返回字节多，还是重复读占大头。插件在进程内记一份台账，用 `project_docs` 的 `tool_stats` 读出来：
+
+```
+project_docs → { "action": "tool_stats" }
+```
+
+返回按调用次数降序的行（工具名、调用数、返回字节、重复次数、占调用比例），以及一行摘要。摘要同时挂在 `status` 的 `tool_stats` 字段里，改完代码看不出效果时顺手就能对一眼。
+
+- 台账是**进程级**的：重启 DSH 归零，不落盘（避免把观测数据写进项目库）。
+- 它只观察、从不拦截；重复读取被拦下的那一次单独计为「重复」，不算一次真实执行。
+- 目前只能回答「谁占大头」，不能回答「这几次调用是不是无信息量」——那需要读模型意图，插件没有这个能力。
+
 ## 编程纪律
 
 插件通过 `ctx.systemPrompt.section()` 给每个会话注入纪律段落，并通过 `tools.guard()` 与回合边界事件强制执行。要点：
@@ -269,7 +303,7 @@ compilerFirstBlocks: 5     # 两类拦截各自的预算
 ## 自检工具
 
 ```bash
-npm test                  # 25 套测试，458 项
+npm test                  # 27 套测试，486 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -322,6 +356,8 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `projectBinding` | `true` | 首次写操作前强制确认项目归属；`false` 关闭 |
 | `longCommandGuard` | `true` | 预计超过 30 秒的前台命令被打回一次，要求改带 `run_in_background` 或 `timeoutMs: 30000`；`false` 关闭 |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组），用于补漏或减误伤 |
+| `repeatReadGuard` | `true` | 同一文件内容没变又被要求重读时打回；`false` 关闭 |
+| `repeatReadBlocks` | `5` | 重复读取拦截的预算 |
 | `compilerFirstGuard` | `true` | 报错后拦「逐字读代码」与「同一文件反复重读」，每次最多 5 次；`false` 关闭 |
 | `compilerFirstBlocks` | `5` | 两类拦截各自的预算，用完自动放行 |
 
@@ -351,7 +387,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  25 套测试，458 项
+test/                  27 套测试，486 项
 docs/                  实现记录与详细纪律
 ```
 

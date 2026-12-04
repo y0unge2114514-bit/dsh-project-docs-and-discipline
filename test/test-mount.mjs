@@ -363,6 +363,80 @@ await test('编译器优先：compilerFirstGuard: false 时完全关闭', async 
   assert.deepEqual(messages, [], '关掉开关后仍在打回')
 })
 
+await test('重复读取：同一文件内容没变时第二次 read 被打回，写操作后放行', async () => {
+  const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-repeat' } })
+  plugin.apply(ctx, {})
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  const REPORT_FILE = 'D:' + SEP + 'work' + SEP + 'b.mjs'
+  const readResult = { content: [{ type: 'text', text: 'export const x = 1' }], isError: false }
+
+  // 第一条 read 的真实结果被观察到
+  for (const observer of observers) {
+    await observer.fn({ name: 'read', agent: { id: 'agent-repeat' }, arguments: { file_path: REPORT_FILE } }, readResult)
+  }
+  const messages = []
+  for (const guard of guards) {
+    const result = guard({
+      name: 'read',
+      callId: 'c-read-repeat',
+      arguments: { file_path: REPORT_FILE },
+      agent: { id: 'agent-repeat', steer() {} },
+    })
+    if (typeof result === 'string' && result.includes('重复读取')) messages.push(result)
+  }
+  assert.ok(messages.length > 0, '第二次读同一个没变过的文件没有被拦')
+  assert.match(messages[0], /grep/, messages[0])
+
+  // 中间发生过写操作 → 内容可能变了，必须放行
+  for (const observer of observers) {
+    await observer.fn({ name: 'write', agent: { id: 'agent-repeat' }, arguments: { file_path: REPORT_FILE } }, readResult)
+  }
+  let blockedAfterWrite = 0
+  for (const guard of guards) {
+    const result = guard({
+      name: 'read',
+      callId: 'c-read-after-write',
+      arguments: { file_path: REPORT_FILE },
+      agent: { id: 'agent-repeat', steer() {} },
+    })
+    if (typeof result === 'string' && result.includes('重复读取')) blockedAfterWrite += 1
+  }
+  assert.equal(blockedAfterWrite, 0, '写操作之后仍在拦重复读')
+})
+
+await test('重复读取：repeatReadGuard: false 时完全关闭', async () => {
+  const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-repeat-off' } })
+  plugin.apply(ctx, { repeatReadGuard: false })
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  const file = 'D:' + SEP + 'work' + SEP + 'c.md'
+  for (const observer of observers) {
+    await observer.fn({ name: 'read', agent: { id: 'agent-repeat-off' }, arguments: { file_path: file } }, { content: [{ type: 'text', text: '# doc' }] })
+  }
+  let blocked = 0
+  for (const guard of guards) {
+    const result = guard({ name: 'read', arguments: { file_path: file }, agent: { id: 'agent-repeat-off', steer() {} } })
+    if (typeof result === 'string' && result.includes('重复读取')) blocked += 1
+  }
+  assert.equal(blocked, 0, '关掉开关后仍在拦重复读')
+})
+
+await test('工具台账：tools/result 累加后 status 与 tool_stats 能看到数字', async () => {
+  const { ctx, handlers, registered } = fakeCtx({ initiator: { id: 'agent-metrics' } })
+  plugin.apply(ctx, {})
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  for (const observer of observers) {
+    await observer.fn({ name: 'read', agent: { id: 'agent-metrics' }, arguments: { file_path: 'D:' + SEP + 'work' + SEP + 'd.txt' } }, {
+      content: [{ type: 'text', text: 'hello' }],
+    })
+  }
+  const readTool = registered.get('project_docs')
+  const status = await readTool.execute({ action: 'status' })
+  assert.match(String(status.tool_stats), /read/, 'status 里没有工具统计')
+  const stats = await readTool.execute({ action: 'tool_stats' })
+  assert.equal(stats.calls, 1, '调用次数没被记下来')
+  assert.ok(Array.isArray(stats.rows) && stats.rows[0].tool === 'read', '统计行不对')
+})
+
 /* ------------------------------------------------- 4. guards fail open */
 
 await test('guard 内部抛错时放行本次调用（fail-open）', async () => {
