@@ -276,6 +276,93 @@ await test('长命令门禁：longCommandGuard: false 时完全关闭', async ()
   assert.deepEqual(messages, [], '关掉开关后仍在打回')
 })
 
+/* ---------------------------------- 3c. compiler-first guard is wired */
+// The gate exists because a failed command already carries the line number, yet a
+// weak model still answers a syntax error by reading the file character by
+// character. These cases pin the end-to-end wiring: a syntax error observed through
+// `tools/result` must make the very next `read` come back with the checker command.
+const SEP = String.fromCharCode(92)
+const SYNTAX_FILE = 'D:' + SEP + 'work' + SEP + 'a.js'
+
+function compilerVerdict(guards, execution) {
+  const messages = []
+  for (const guard of guards) {
+    const result = guard(execution)
+    if (typeof result === 'string' && result.includes('编译器优先')) messages.push(result)
+  }
+  return messages
+}
+
+await test('编译器优先：命令报过语法错后，下一次 read 被打回并给出检查命令', async () => {
+  const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax' } })
+  plugin.apply(ctx, {})
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  assert.ok(observers.length > 0, '没有订阅 tools/result')
+
+  // 一条失败的检查命令：真实结果形状是 { content: [{ type, text }], isError }。
+  for (const observer of observers) {
+    await observer.fn(
+      { name: 'pwsh', callId: 'call-1', agent: { id: 'agent-syntax' } },
+      {
+        content: [{ type: 'text', text: SYNTAX_FILE + ":12\n    }\nSyntaxError: missing ) after argument list" }],
+        isError: true,
+      },
+    )
+  }
+
+  const messages = compilerVerdict(guards, {
+    name: 'read',
+    callId: 'call-2',
+    arguments: { file_path: SYNTAX_FILE },
+    agent: { id: 'agent-syntax', steer() {} },
+  })
+  assert.ok(messages.length > 0, '报了语法错之后的 read 没有被拦')
+  assert.match(messages[0], /node --check/, messages[0])
+  assert.match(messages[0], /1\/5/, messages[0])
+})
+
+await test('编译器优先：跑过检查命令就解除，之后的 read 放行', async () => {
+  const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax-ok' } })
+  plugin.apply(ctx, {})
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  for (const observer of observers) {
+    await observer.fn(
+      { name: 'pwsh', agent: { id: 'agent-syntax-ok' } },
+      { content: [{ type: 'text', text: 'SyntaxError: Unexpected token }' }], isError: true },
+    )
+  }
+  // 先跑检查命令
+  for (const guard of guards) {
+    guard({ name: 'pwsh', callId: 'c-check', arguments: { command: 'node --check ' + SYNTAX_FILE }, agent: { id: 'agent-syntax-ok' } })
+  }
+  const messages = compilerVerdict(guards, {
+    name: 'read',
+    callId: 'c-read',
+    arguments: { file_path: SYNTAX_FILE },
+    agent: { id: 'agent-syntax-ok', steer() {} },
+  })
+  assert.deepEqual(messages, [], '跑过 node --check 之后仍在打回')
+})
+
+await test('编译器优先：compilerFirstGuard: false 时完全关闭', async () => {
+  const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax-off' } })
+  plugin.apply(ctx, { compilerFirstGuard: false })
+  const observers = handlers.filter((entry) => entry.name === 'tools/result')
+  for (const observer of observers) {
+    await observer.fn(
+      { name: 'pwsh', agent: { id: 'agent-syntax-off' } },
+      { content: [{ type: 'text', text: 'SyntaxError: missing ) after argument list' }], isError: true },
+    )
+  }
+  const messages = compilerVerdict(guards, {
+    name: 'read',
+    callId: 'c-read-off',
+    arguments: { file_path: SYNTAX_FILE },
+    agent: { id: 'agent-syntax-off', steer() {} },
+  })
+  assert.deepEqual(messages, [], '关掉开关后仍在打回')
+})
+
 /* ------------------------------------------------- 4. guards fail open */
 
 await test('guard 内部抛错时放行本次调用（fail-open）', async () => {
@@ -624,7 +711,6 @@ await test('新建项目：root 撞上已有项目会被拒绝，成功时自动
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-root' }, sessions: { 'agent-root': { header: { cwd: 'D:\\work' } } } })
     plugin.apply(ctx, { storeDir: dir })
     const writeTool = registered.get('project_docs_write')
-    const SEP = String.fromCharCode(92)
     const workDir = 'D:' + SEP + 'work'
     const oldRoot = workDir + SEP + 'old'
     await writeTool.execute({ action: 'create_project', id: 'old-one', title: 'Old', root: oldRoot })

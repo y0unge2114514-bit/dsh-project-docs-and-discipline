@@ -18,7 +18,7 @@
 | **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
 | **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
 | **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、24 套回归测试 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、25 套回归测试 |
 
 ## 安装
 
@@ -44,6 +44,7 @@ plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-do
     projectBinding: true   # 首次写操作前确认项目归属；false 关闭
     subagentTeam: true     # 子 agent 预算提示（默认开，上限 4；只提醒，不创建/销毁）
 longCommandGuard: true # 长命令前台阻塞打回；false 关闭
+compilerFirstGuard: true # 报错后不许逐字读代码；false 关闭
 ```
 
 完整配置项见 [配置](#配置)。卸载用插件管理器的 `remove_bundle`。
@@ -216,6 +217,28 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 - 超时纪律负责「别用分钟级超时把等待硬扛过去」；长命令纪律负责「别让一条命令占住整个回合，人类随时能插话」。两条的第 3 条建议都指向同一个动作：**转后台**。
 - 后台化不等于可以随便等：转后台之后应当继续推进别的步骤，最后再回来取结果。
 
+## 报错先看编译器
+
+模型的一种典型浪费：命令跑出 `SyntaxError` 之后，不去看报错给的行号，而是把整个文件逐字读一遍找少写的括号和失效的注释。人类一眼能看出这条路不通——编译器已经给出位置了。
+
+插件在 `tools/result` 上观察执行类工具的输出，发现语法错误就记一笔，然后拦两类动作：
+
+| 触发 | 拦什么 | 给什么 |
+|---|---|---|
+| 刚报过语法错误 | 下一次 `read` 一个代码文件 | 该文件对应的检查命令（`node --check` / `npx tsc --noEmit` / `python -m py_compile` / `bash -n` …） |
+| 同一文件在没跑任何命令的情况下被读到第 3 次 | 这次 `read` | 检查命令 + `grep` 定位提示 |
+
+两类各有 **5 次**预算（`compilerFirstBlocks`），用完自动放行——门禁是用来打断坏习惯的，不是把人锁死。跑过检查命令（`node --check`、`py_compile`、`tsc`、`eslint`、`bash -n` 等）就立刻恢复。
+
+配置：
+
+```yaml
+compilerFirstGuard: true   # 报错后不许逐字读代码；false 关闭
+compilerFirstBlocks: 5     # 两类拦截各自的预算
+```
+
+只对代码文件生效（js/mjs/cjs/ts/tsx/py/json/sh/ps1/go/rs/html/css/yaml…），读 Markdown、日志、配置说明不受影响；`TypeError`、断言失败、测试全绿这类不是语法错误的输出不会触发。
+
 ## 编程纪律
 
 插件通过 `ctx.systemPrompt.section()` 给每个会话注入纪律段落，并通过 `tools.guard()` 与回合边界事件强制执行。要点：
@@ -246,7 +269,7 @@ project_docs_write → action: "bind_project", project: "<项目 id>"   # 或 "n
 ## 自检工具
 
 ```bash
-npm test                  # 24 套测试，440 项
+npm test                  # 25 套测试，458 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -299,6 +322,8 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `projectBinding` | `true` | 首次写操作前强制确认项目归属；`false` 关闭 |
 | `longCommandGuard` | `true` | 预计超过 30 秒的前台命令被打回一次，要求改带 `run_in_background` 或 `timeoutMs: 30000`；`false` 关闭 |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组），用于补漏或减误伤 |
+| `compilerFirstGuard` | `true` | 报错后拦「逐字读代码」与「同一文件反复重读」，每次最多 5 次；`false` 关闭 |
+| `compilerFirstBlocks` | `5` | 两类拦截各自的预算，用完自动放行 |
 
 ## 目录
 
@@ -326,7 +351,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  24 套测试，440 项
+test/                  25 套测试，458 项
 docs/                  实现记录与详细纪律
 ```
 
