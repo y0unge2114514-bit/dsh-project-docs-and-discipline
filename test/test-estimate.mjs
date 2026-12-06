@@ -15,6 +15,7 @@ import {
   extractEstimates,
   looksLikePlan,
   looksWaiting,
+  MAX_PLAUSIBLE_MINUTES,
 } from '../lib/estimate-policy.js'
 
 let passed = 0
@@ -145,6 +146,35 @@ test('异常输入不崩溃', () => {
   assert.equal(bandOf(NaN), 'inline')
   assert.equal(bandOf(-5), 'inline')
   assert.equal(estimateVerdict(undefined), null)
+})
+
+test('标识符和时间戳里的数字不算时长', () => {
+  // 真事故：发布报告里只有 id、时间戳与字节数，门禁却报出「大约 1450824 小时」。
+  assert.deepEqual(extractEstimates('提交 20261206T014303639 完成，Release id 470843951'), [])
+  assert.deepEqual(extractEstimates('HOST_BUILD=20261207-1 pid 15012'), [])
+  assert.deepEqual(extractEstimates('Content-Length: 4204 ETag: "82429ceb"'), [])
+})
+
+test('紧贴标识符的数字不能借单位混进来', () => {
+  // "v0.4.5 小时" 里的 4.5 前面是点、5 前面是点，都不该当成「4.5 小时」。
+  assert.deepEqual(extractEstimates('v0.4.5 小时'), [])
+  assert.deepEqual(extractEstimates('tag 51d9d2f5 小时'), [])
+  // 正常的独立数字仍然要认出来。
+  assert.deepEqual(extractEstimates('大约 4.5 小时'), [270])
+})
+
+test('荒谬的长时长被丢弃，合理范围保留', () => {
+  assert.deepEqual(extractEstimates('1450824 小时'), [])
+  assert.deepEqual(extractEstimates('几乎 999999999 分钟'), [])
+  assert.equal(MAX_PLAUSIBLE_MINUTES, 14 * 24 * 60)
+  assert.deepEqual(extractEstimates('可能需要 10 天'), [14400])
+})
+
+test('拦截文案回引原话，方便事后诊断', () => {
+  const verdict = estimateVerdict('预计 12 分钟，先改两个文件再跑测试')
+  assert.equal(verdict.band, 'announce')
+  assert.match(verdict.message, /12 分钟/)
+  assert.match(verdict.message, /识别到/)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
