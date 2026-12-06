@@ -304,7 +304,7 @@ project_docs → { "action": "tool_stats" }
 ## 自检工具
 
 ```bash
-npm test                  # 28 套测试，509 项
+npm test                  # 28 套测试，510 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -388,7 +388,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  28 套测试，509 项
+test/                  28 套测试，510 项
 docs/                  实现记录与详细纪律
 ```
 

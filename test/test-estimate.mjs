@@ -177,6 +177,16 @@ test('拦截文案回引原话，方便事后诊断', () => {
   assert.match(verdict.message, /识别到/)
 })
 
+test('代码片段与常量定义里的时长不算估计', () => {
+  // 真事故二：解释「上限是 `MAX_PLAUSIBLE_MINUTES = 14 天`」时，门禁报「大约 336 小时」。
+  assert.deepEqual(extractEstimates('常量 `MAX_PLAUSIBLE_MINUTES = 14 天` 是上限'), [])
+  assert.deepEqual(extractEstimates('示例：\n```js\n// 预计 30 分钟\n```\n就这些'), [])
+  assert.deepEqual(extractEstimates('MAX = 14 天'), [])
+  assert.deepEqual(extractEstimates('配置：`timeoutMs: 30 分钟`'), [])
+  // 代码外面照常识别。
+  assert.deepEqual(extractEstimates('上限是 14 天，这活预计 30 分钟'), [20160, 30])
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {
