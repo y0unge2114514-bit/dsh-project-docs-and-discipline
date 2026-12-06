@@ -111,7 +111,7 @@ await test('重复读取次数被记下来，文案里带上第几次', async ()
   state = read(state, 'a.js', 'x')
   state = read(state, 'a.js', 'x')
   const decision = decide(state, 'a.js')
-  assert.equal(state.seen['a.js'].reads, 2)
+  assert.equal(Object.values(state.seen)[0].reads, 2)
   assert.match(decision.message, /第 2 次/)
 })
 

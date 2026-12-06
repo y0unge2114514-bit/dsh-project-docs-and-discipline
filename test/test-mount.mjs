@@ -858,6 +858,28 @@ await test('全新机器：无项目、无绑定也能建项目，建完自动�
   }
 })
 
+// A missing required field must name the field. Measured: an agent burned four
+// calls guessing name/description/purpose/one_liner before grepping the source.
+await test('register_tool 少字段时，错误里带真实字段名', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-fields-'))
+  const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-fields' }, sessions: { 'agent-fields': { header: { cwd: 'D:\\elsewhere' } } } })
+  plugin.apply(ctx, { storeDir })
+  const tool = registered.get('project_docs_write')
+  await assert.rejects(
+    () => tool.execute({ action: 'register_tool', project: 'p', name: 'x', description: 'y' }),
+    (error) => {
+      const text = String(error && error.message ? error.message : error)
+      assert.ok(text.includes('tool_name'), `要点出 tool_name：${text}`)
+      assert.ok(text.includes('tool_summary'), `要点出 tool_summary：${text}`)
+      return true
+    },
+  )
+  await rm(storeDir, { recursive: true, force: true })
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {

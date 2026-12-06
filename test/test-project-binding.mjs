@@ -142,7 +142,7 @@ await test('选项顺序固定：最佳可能（推荐）→ 次要可能 → �
   assert.match(plan.options[0].label, /kid-a/)
   assert.match(plan.options[0].label, /推荐/)
   assert.match(plan.options[1].label, /kid-b/)
-  assert.match(plan.options[2].label, /不建文档/)
+  assert.match(plan.options[2].label, /不绑定具体项目/)
   assert.match(plan.options[3].label, /自己填/)
 })
 
@@ -150,7 +150,7 @@ await test('只有一个候选时仍然给出「不建文档」和「自己填�
   const plan = questionPlan({ state: 'ask', candidates: [solo], reason: 'overview_only' })
   assert.equal(plan.options.length, 3)
   assert.match(plan.options[0].label, /solo/)
-  assert.match(plan.options[1].label, /不建文档/)
+  assert.match(plan.options[1].label, /不绑定具体项目/)
   assert.match(plan.options[2].label, /自己填/)
 })
 
@@ -161,7 +161,7 @@ await test('拦截文案里带着可直接复制的选项和登记方法', () =>
   assert.match(message, /项目确认门禁/)
   assert.match(message, /bind_project/)
   assert.match(message, /1\. .*kid-a/)
-  assert.match(message, /3\. .*不建文档/)
+  assert.match(message, /3\. .*不绑定具体项目/)
   assert.match(message, /4\. .*自己填/)
   assert.equal(questionText(plan).split('\n').length, 1 + plan.options.length)
 })

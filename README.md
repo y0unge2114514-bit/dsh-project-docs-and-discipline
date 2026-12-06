@@ -18,7 +18,7 @@
 | **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
 | **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
 | **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、27 套回归测试 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、28 套回归测试 |
 
 ## 安装
 
@@ -304,7 +304,7 @@ project_docs → { "action": "tool_stats" }
 ## 自检工具
 
 ```bash
-npm test                  # 27 套测试，488 项
+npm test                  # 28 套测试，505 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -388,7 +388,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  27 套测试，488 项
+test/                  28 套测试，505 项
 docs/                  实现记录与详细纪律
 ```
 
