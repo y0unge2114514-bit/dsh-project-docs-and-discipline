@@ -13,6 +13,7 @@ import {
   observeResult,
   noteRead,
   clearStuck,
+  resetReads,
   decideRead,
 } from '../lib/compiler-first.js'
 
@@ -176,6 +177,19 @@ await test('关掉开关后完全不管', async () => {
   const state = observeResult(initialState(), { tool: 'pwsh', text: 'SyntaxError: Unexpected token }' })
   const decision = decideRead(state, { tool: 'read', args: { file_path: 'lib/a.js' }, config: { compilerFirstGuard: false } })
   equal(decision.block, false, '关闭后放行')
+})
+
+await test('跑过命令后重读计数归零：提示承诺的解除路径必须真的存在', async () => {
+  // 实测事故 m09344：同一文件分段读三次被拦，跑了 node --check 仍被拦（第 4/5 次），
+  // 因为 clearStuck 只清 stuck、不清 reads。这里锁死 resetReads 的语义。
+  let state = noteRead(noteRead(initialState(), 'lib/index.js'), 'lib/index.js')
+  const blocked = decideRead(state, { tool: 'read', args: { file_path: 'lib/index.js' }, config: {} })
+  equal(blocked.block, true, '第 3 次读被拦')
+  const afterCommand = resetReads(blocked.state)
+  equal(afterCommand.reads.count, 0, '命令执行后计数归零')
+  const again = decideRead(afterCommand, { tool: 'read', args: { file_path: 'lib/index.js' }, config: {} })
+  equal(again.block, false, '跑过命令后放行')
+  equal(resetReads(initialState()).reads.count, 0, '无计数时保持零')
 })
 
 const failed = results.filter((entry) => !entry.ok)

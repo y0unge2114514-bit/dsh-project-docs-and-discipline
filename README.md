@@ -303,6 +303,41 @@ project_docs → { "action": "tool_stats" }
 
 完整纪律见 [DISCIPLINE.md](docs/DISCIPLINE.md)。
 
+## 行为门禁（0.5.0）
+
+前面几条管的是「工具怎么用」；这一组管的是「这一轮到底有没有往前推进」。全部默认开启，
+总开关 `behaviourGuards: false` 一次全关，也可以按单项关（例如 `numberLedger: false`）。
+
+| 门禁 | 配置键 | 抓什么 | 出手方式 |
+| --- | --- | --- | --- |
+| 无进展预算 | `progressBudget` | 连续改代码/跑命令都没有新进展、测试一直红 | 拦下一次工具调用，要求先写「试了什么→报错原文→共同假设」再重试；预算用尽后放行，避免锁死 |
+| 复盘假设去重 | `traceHypothesis` | 同一句复盘换汤不换药地重复提交 | 拒绝这次复盘，逼出真正的新假设 |
+| 重启/补丁预算 | `attemptBudget` | 同一个服务连续重启多次没跑过验证；同一个文件连改 3 次 | 拦下这一次 `pwsh`/`edit` 调用，给出「先看日志 / 先跑验证」的路 |
+| 等待纪律 | `waitPolicy` | `job_output({wait:true, timeout_ms:180000})` 这种把等待写进参数 | 单次阻塞 >30 秒拦一次；同一 job 轮询 >5 次拦一次 |
+| 窗口状态 | `windowStatePolicy` | 用 `SW_MAXIMIZE` / `window.maximize()` 去「截图对一下」 | 拦 shell 调用；只在一轮里做「最小化→最大化」往返时提醒改成固定窗口尺寸 |
+| schema 契约 | `contractFirst` | 先探到表结构，之后写的列名不在账本里 | 拦写入，报出「账本里没有这个列」 |
+| 交付物完整性 | `deliverableContract` / `deliverableMinFiles` | 说要交付，但只写了一个文件（默认要求 ≥5） | 拦住「写文档说做完了」这一步（在助手文本侧提醒） |
+| 数字账本 | `numberLedger` | 文档里写「3 个模块 / 12 条测试」，和这一轮真实跑出来的数对不上 | 拦截助手文本，报出哪几个数字不一致 |
+| 机器取证 | `evidenceObserver` | `verify_deliverable` 只贴文字、没人真正看过文件/接口 | 给了 `checks` 就由插件自己 stat / md5 / 发 HTTP，维度没观测到就拒绝登记 |
+
+**机器取证（checks）长这样**：`verify_deliverable` 多了一个可选参数 `checks`：
+
+```json
+{
+  "action": "verify_deliverable",
+  "project": "my-project",
+  "evidence": "……（原来那段文字证据，仍需写在 evidence 里）",
+  "checks": [
+    { "kind": "file", "path": "dist/app.js", "dimension": "file" },
+    { "kind": "same", "path": "dist/app.js", "path_b": "\\\\server\\www\\app.js", "dimension": "env" },
+    { "kind": "http", "url": "http://127.0.0.1:5993/", "expect": "200", "dimension": "request" }
+  ]
+}
+```
+
+`file` 检查存在且字节数 >0；`same` 比对两处 md5 是否相等；`http` 看状态码是否 2xx/3xx 或等于 `expect`。
+请求根本不通时，写 `"expect": "unreachable"` 才算如实观测——**插件不奖励猜**。
+
 ## 版本与更新
 
 侧边栏标题右侧有一个版本徽章。点它检查是否有新版本；有新版本时徽章变橙，并出现「拉取新版」按钮。
@@ -378,6 +413,17 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `repeatReadBlocks` | `5` | 重复读取拦截的预算 |
 | `compilerFirstGuard` | `true` | 报错后拦「逐字读代码」与「同一文件反复重读」，每次最多 5 次；`false` 关闭 |
 | `compilerFirstBlocks` | `5` | 两类拦截各自的预算，用完自动放行 |
+| `behaviourGuards` | `true` | 行为门禁总开关（0.5.0 起）；`false` 一次关掉下面九项 |
+| `progressBudget` | `true` | 无进展检测：连续多次工具调用没有新信息时，要求先写出「假设 + 下一步换法」的复盘 |
+| `traceHypothesis` | `true` | 复盘去重：同一假设重复提交会被打回，逼着换假设 |
+| `attemptBudget` | `true` | 重启/打补丁预算：同一文件反复改、无验证反复重启会被升级为「换机制」要求 |
+| `waitPolicy` | `true` | 等待纪律：前台长等、对同一 job 反复轮询时打回 |
+| `windowStatePolicy` | `true` | 改了界面/窗口状态却没说明时提醒 |
+| `evidenceObserver` | `true` | 自动观察三类证据（请求 / 文件 / 环境），替代「凭自述登记」 |
+| `contractFirst` | `true` | schema 契约：先探明表结构再写 SQL，写入列名对不上时打回 |
+| `deliverableContract` | `true` | 交付物完整性：声明交付却少于 `minFiles` 个文件时打回 |
+| `deliverableMinFiles` | `5` | 交付物最少文件数 |
+| `numberLedger` | `true` | 数字账本：文档里的数字与账本不一致时打回 |
 
 ## 目录
 
