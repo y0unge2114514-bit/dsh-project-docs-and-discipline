@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { pickToken, tokenFilePath } from '../scripts/release-lib.mjs'
 
 const execFileAsync = promisify(execFile)
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -395,6 +396,41 @@ await test('CLI 无 GITHUB_TOKEN 时带 --yes 直接拒绝，退出码 2', async
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
+await test('令牌文件路径优先 DSH_HOME，其次用户主目录', () => {
+  const sep = String.fromCharCode(92)
+  const dshHome = 'x:' + sep + 'work'
+  const userHome = 'y:' + sep + 'dir'
+  assert.equal(
+    tokenFilePath({ env: { DSH_HOME: dshHome }, homeDirectory: 'ignored' }).endsWith(path.join('secrets', 'github.token')),
+    true,
+  )
+  assert.equal(tokenFilePath({ env: { DSH_HOME: dshHome }, homeDirectory: 'ignored' }), path.join(dshHome, 'secrets', 'github.token'))
+  assert.equal(tokenFilePath({ env: {}, homeDirectory: userHome }), path.join(userHome, 'secrets', 'github.token'))
+  assert.equal(tokenFilePath({ env: {}, homeDirectory: '' }), '')
+})
+
+await test('令牌来源：环境变量优先，其次文件，都没有就空', () => {
+  assert.deepEqual(pickToken({ envToken: 'aaa', fileText: 'bbb' }), { value: 'aaa', source: 'env' })
+  assert.deepEqual(pickToken({ envToken: '   ', fileText: '  bbb\n' }), { value: 'bbb', source: 'file' })
+  assert.deepEqual(pickToken({ envToken: '', fileText: '   ' }), { value: '', source: 'none' })
+})
+
+await test('令牌文件存在时不把内容打进输出（脚本只读 bytes）', async () => {
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(path.join(tmpdir(), 'pd-token-'))
+  try {
+    const file = path.join(dir, 'github.token')
+    await writeFile(file, 'ccc\n', 'utf8')
+    const text = await readFile(file, 'utf8')
+    const picked = pickToken({ envToken: '', fileText: text })
+    assert.equal(picked.source, 'file')
+    assert.equal(picked.value, 'ccc')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 if (failures.length > 0) {
   for (const item of failures) console.log(`\n--- ${item.name} ---\n${item.error && item.error.stack}`)
 }

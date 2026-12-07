@@ -18,7 +18,7 @@
 | **项目归属确认** | 首次写操作前若路径归属有歧义（总览父目录、同目录多项目、无匹配），拦下本轮并给出四个固定选项；确认后记入 `bindings.json`，之后不再打扰 |
 | **章节拆分工具** | 一个项目里混装的多个独立项目，可按 `##` 章节搬进各自项目的文档，原处留下幂等指针（`scripts/split-project.mjs`，默认 dry-run） |
 | **项目库清理** | 给总览项目打 `overview` 标记、移除没有 `project.json` 的残目录；删除前整目录备份到 `.backups/removed-projects/`（`scripts/cleanup-projects.mjs`，默认 dry-run） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、28 套回归测试 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器（防批量编辑损坏）、29 套回归测试 |
 
 ## 安装
 
@@ -274,6 +274,18 @@ project_docs → { "action": "tool_stats" }
 - 它只观察、从不拦截；重复读取被拦下的那一次单独计为「重复」，不算一次真实执行。
 - 目前只能回答「谁占大头」，不能回答「这几次调用是不是无信息量」——那需要读模型意图，插件没有这个能力。
 
+## 模型指纹（知道这段上下文是谁写的）
+
+同一个会话里换模型是常态（贵的模型做审查、便宜的做批量修改），但**新模型会把上一个模型的审美当成既定事实继续放大**。指纹解决这个问题：
+
+- 每轮系统提示尾部一行 `模型指纹：mf-xxxxxx（provider/model）`，同一模型永远同一串；
+- 换模型时多一段更换提示：**客观事实可以继承**（路径、命令输出、测试结果、版本号），**主观判断不要默认沿用**（审美、风格、取舍理由、审查结论）；
+- 变更写进台账 `<数据目录>/.model-ledger.jsonl`，一行一个 JSON，只在指纹变化时追加；
+- `project_docs → status` 的 `model_fingerprint` 能看到当前这枚指纹；
+- 关闭：`modelFingerprint: false`。
+
+指纹 **放在系统提示尾部**，不是因为不重要，而是因为那一小段本来就每轮在变（会话身份、未读消息数）——放这里不会额外冲掉前缀缓存；反过来，如果把随时间变化的东西塞进提示开头，每次组装都会让缓存全失效。
+
 ## 编程纪律
 
 插件通过 `ctx.systemPrompt.section()` 给每个会话注入纪律段落，并通过 `tools.guard()` 与回合边界事件强制执行。要点：
@@ -304,7 +316,7 @@ project_docs → { "action": "tool_stats" }
 ## 自检工具
 
 ```bash
-npm test                  # 28 套测试，510 项
+npm test                  # 29 套测试，525 项
 npm run privacy           # 隐私扫描器
 npm run check             # privacy + test（prepublishOnly 也会跑）
 
@@ -321,7 +333,12 @@ npm run release                                                  # 发布：默�
 
 ### 发布
 
-`npm run release` 把「推 main → 推 tag → 建 GitHub Release → 回读核对」固化成四步，默认 **dry-run**，只打印计划；加 `--yes` 才真跑。令牌只从环境变量 `GITHUB_TOKEN` 读（不接命令行参数，免得进 shell 历史），需要 fine-grained PAT 的 Contents: Read and write。
+`npm run release` 把「推 main → 推 tag → 建 GitHub Release → 回读核对」固化成四步，默认 **dry-run**，只打印计划；加 `--yes` 才真跑。令牌**不接命令行参数**（免得进 shell 历史），按两级顺序读：
+
+1. 环境变量 `GITHUB_TOKEN`（当前进程内存，最干净，但换一次就要改环境）；
+2. 令牌文件 `<DSH_HOME>/secrets/github.token`（默认 `%USERPROFILE%\.dsh\secrets\github.token`）——**推荐**：换密钥只要改这个文件，密钥不进对话、也不进上下文，脚本只读不打印。
+
+需要 fine-grained PAT 的 Contents: Read and write。
 
 三道前置闸门按顺序拦：没有 `--yes` 拒绝；没有令牌拒绝（不静默退化成匿名推送）；工作区脏拒绝；远端已有同名 tag 拒绝覆盖。任一步失败立即停止，不会带着半个发布继续往下走。输出里所有令牌都过 `redact`，有专门用例断言结果中不含原文。
 
@@ -388,7 +405,7 @@ lib/
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 一致性体检 / 冒烟 / release）
-test/                  28 套测试，510 项
+test/                  29 套测试，525 项
 docs/                  实现记录与详细纪律
 ```
 

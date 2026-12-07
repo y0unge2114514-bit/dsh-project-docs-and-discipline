@@ -257,9 +257,27 @@ export function buildPlan({ version, tag, remote = DEFAULT_REMOTE, root = PLUGIN
   ]
 }
 
+/** 令牌文件的默认位置：优先 DSH_HOME，其次当前用户主目录下的 .dsh。 */
+export function tokenFilePath({ env = {}, homeDirectory = '' } = {}) {
+  const home = typeof env.DSH_HOME === 'string' && env.DSH_HOME.trim() !== '' ? env.DSH_HOME.trim() : homeDirectory
+  if (home === '') return ''
+  return path.join(home, 'secrets', 'github.token')
+}
+
+/**
+ * 令牌来源优先级：环境变量 → 令牌文件。
+ * 文件方式的意义是「换 token 不必把密钥贴进对话」，也就不必进上下文。
+ */
+export function pickToken({ envToken = '', fileText = '' } = {}) {
+  const fromEnv = typeof envToken === 'string' ? envToken.trim() : ''
+  if (fromEnv !== '') return { value: fromEnv, source: 'env' }
+  const fromFile = typeof fileText === 'string' ? fileText.trim() : ''
+  if (fromFile !== '') return { value: fromFile, source: 'file' }
+  return { value: '', source: 'none' }
+}
+
 /** 把 token 塞进 https 远端地址；token 为空时原样返回。 */
-export function withToken(remote, token) {
-  if (!token) return remote
+export function withToken(remote, token) {  if (!token) return remote
   return remote.replace(/^https:\/\//, `https://x-access-token:${token}@`)
 }
 

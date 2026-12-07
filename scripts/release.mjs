@@ -11,7 +11,9 @@
 //   - 默认 dry-run。发布是不可逆动作，手滑一次就要花半小时收拾。
 //   - token 只从环境变量读，不接受命令行参数——命令行参数会进 shell 历史。
 //   - 任何一步失败立刻停，并把已执行的步骤打出来，方便判断停在哪。
-import { release, parseArgs, PLUGIN_ROOT, REPOSITORY } from './release-lib.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import { pickToken, release, parseArgs, PLUGIN_ROOT, REPOSITORY, tokenFilePath } from './release-lib.mjs'
 
 const HELP = `
 用法：node scripts/release.mjs [选项]
@@ -40,10 +42,19 @@ if (options.help) {
 }
 
 const root = options.root || PLUGIN_ROOT
-const token = process.env.GITHUB_TOKEN || ''
+// Token 来源：环境变量优先，其次令牌文件（换密钥不必把密钥贴进对话、进上下文）。
+const tokenFile = tokenFilePath({ env: process.env, homeDirectory: os.homedir() })
+let tokenFileText = ''
+try {
+  if (tokenFile !== '') tokenFileText = fs.readFileSync(tokenFile, 'utf8')
+} catch {
+  tokenFileText = ''
+}
+const tokenPick = pickToken({ envToken: process.env.GITHUB_TOKEN || '', fileText: tokenFileText })
+const token = tokenPick.value
 
 if (!options.dryRun && !token) {
-  console.error('缺少 GITHUB_TOKEN 环境变量。')
+  console.error(`缺少令牌。两条路任选：设置 GITHUB_TOKEN 环境变量，或把 token 写进文件 ${tokenFile || '<DSH_HOME>/secrets/github.token'}（只读一次，不会打印）。`)
   console.error('真发布会推送到远端，必须有可写的 fine-grained PAT；')
   console.error('匿名推送会被 GitHub 拒绝，也不会退化成 SSH（本机 sshd 占着 22 端口）。')
   console.error('如果只想看计划，去掉 --yes 直接跑。')

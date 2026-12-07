@@ -74,7 +74,11 @@ function fakeCtx(options = {}) {
         return {
           currentInitiator: () => options.initiator,
           list: () => options.agentsList ?? [],
+          get: (id) => (options.agentsGet ?? {})[id],
         }
+      }
+      if (service === 'agentDefaultModel') {
+        return { currentSelection: () => options.selection }
       }
       if (service === 'sessions') {
         return { get: (id) => (options.sessions ?? {})[id] }
@@ -680,6 +684,63 @@ await test('系统提示带出子 agent 用量与复用提示', async () => {
   assert.match(supervisor.text, /子 agent 预算 3\/4/, `未带出用量；实际：${supervisor.text.slice(0, 400)}`)
   assert.match(supervisor.text, /child-0/)
   assert.match(supervisor.text, /复用/)
+})
+
+/* ------------------------------- 4c-2. model fingerprint rides the prompt tail */
+
+await test('模型指纹进系统提示，换模型时给换轨提示并写台账', async () => {
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-fp-'))
+  try {
+    const cwd = String.fromCharCode(68, 58) + String.fromCharCode(92) + 'work'
+    let selection = { provider: 'deepseek', model: 'deepseek-chat' }
+    const { ctx, handlers } = fakeCtx({ sessions: { 'agent-fp': { header: { cwd } } } })
+    const originalGet = ctx.get
+    ctx.get = (name) =>
+      name === 'agentDefaultModel' ? { currentSelection: () => selection } : originalGet(name)
+    plugin.apply(ctx, { storeDir })
+
+    const agentHandlers = []
+    const agent = {
+      id: 'agent-fp',
+      ctx: {
+        get: (name) => (name === 'systemPrompt' ? {} : undefined),
+        on: (name, fn) => {
+          agentHandlers.push({ name, fn })
+        },
+        effect: (fn) => {
+          fn()
+        },
+      },
+    }
+    for (const entry of handlers.filter((item) => item.name === 'agent/created')) await entry.fn({ agent })
+
+    const assemble = agentHandlers.find((entry) => entry.name === 'system-prompt/assemble')
+    assert.ok(assemble, '没有注册 system-prompt/assemble 处理器')
+    const once = async () => {
+      const assembly = { contexts: [] }
+      await assemble.fn(assembly, {}, async () => assembly)
+      return assembly.contexts.find((entry) => entry.name === 'project-docs-supervisor')?.text ?? ''
+    }
+
+    const first = await once()
+    assert.match(first, /模型指纹：mf-[0-9a-f]{6}/, `首轮没有指纹：${first.slice(0, 300)}`)
+    assert.equal(/模型指纹变了/.test(first), false, '同一模型首轮不该出现换轨提示')
+
+    selection = { provider: 'minimax', model: 'abab7-chat' }
+    const second = await once()
+    assert.match(second, /模型指纹变了/, `换模型后没有换轨提示：${second.slice(-400)}`)
+    assert.match(second, /客观事实可以继承/)
+
+    const ledger = await readFile(join(storeDir, '.model-ledger.jsonl'), 'utf8')
+    const lines = ledger.trim().split('\n')
+    assert.ok(lines.length >= 2, `台账行数 ${lines.length}`)
+    assert.equal(JSON.parse(lines.at(-1)).model, 'abab7-chat')
+  } finally {
+    await rm(storeDir, { recursive: true, force: true })
+  }
 })
 
 /* --------------------------------------- 4d. doc tree tab and slim layout */
