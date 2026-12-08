@@ -8,6 +8,8 @@
 // 返回 422 `For 'properties/body', {...} is not a string`。
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -383,15 +385,20 @@ await test('CLI 不带参数时只打印计划，不执行任何命令', async (
 })
 
 await test('CLI 无 GITHUB_TOKEN 时带 --yes 直接拒绝，退出码 2', async () => {
+  // 隔离 DSH_HOME：真实令牌文件可能已存在于用户目录（用户按 README 投放了 PAT），
+  // 不能让一个真实令牌把「没有令牌」这个前提污染成「有令牌 → 真去发布」。
+  const emptyHome = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dsh-release-notoken-'))
   try {
     await execFileAsync(process.execPath, [CLI, '--yes'], {
       cwd: REPO_ROOT,
-      env: { ...process.env, GITHUB_TOKEN: '' },
+      env: { ...process.env, GITHUB_TOKEN: '', DSH_HOME: emptyHome },
     })
     assert.fail('没有 token 却成功了')
   } catch (error) {
     assert.equal(error.code, 2, `退出码应为 2，实际 ${error.code}`)
     assert.match(String(error.stderr), /GITHUB_TOKEN/)
+  } finally {
+    await fs.promises.rm(emptyHome, { recursive: true, force: true })
   }
 })
 
