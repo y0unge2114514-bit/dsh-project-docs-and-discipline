@@ -26,7 +26,7 @@
 ```json
 "checks": [
   { "kind": "file", "path": "dist/app.js", "dimension": "file" },
-  { "kind": "same", "path": "dist/app.js", "path_b": "D:\\\\www\\\\app.js", "dimension": "env" },
+  { "kind": "same", "path": "dist/app.js", "path_b": "<远端同路径>", "dimension": "env" },
   { "kind": "http", "url": "http://127.0.0.1:5993/", "expect": "200", "dimension": "request" }
 ]
 ```

@@ -13,6 +13,7 @@ import {
   guardToolCall,
   observeToolResult,
   guardAssistantText,
+  guardDocumentNumbers,
   auditEvidence,
 } from '../lib/behaviour-guards.js'
 import * as progressBudget from '../lib/progress-budget.js'
@@ -261,12 +262,40 @@ await test('guardAssistantText: 含 window.maximize() 代码块的回复不被�
   assert.equal(result.block, undefined)
 })
 
-await test('guardAssistantText: 文档数字与实测不一致被拒', () => {
+await test('guardAssistantText: 数字不一致不再当场拦（改到写文档时拦）', () => {
   const numbers = numberLedger.observeNumbers(numberLedger.initialState(), { text: '共 357 页' })
   const state = { ...initialBehaviourState(), numbers }
   const result = guardAssistantText({ state, text: '报告里写的是 189 页', config: {} })
+  assert.equal(result.block, undefined)
+})
+
+// ---------- guardDocumentNumbers（前移到工具调用） ----------
+
+await test('guardDocumentNumbers: 写文档时数字与实测不一致被拒', () => {
+  const numbers = numberLedger.observeNumbers(numberLedger.initialState(), { text: '共 357 页' })
+  const state = { ...initialBehaviourState(), numbers }
+  const result = guardDocumentNumbers({ state, text: '# 报告\n\n共写 189 页', config: {} })
   assert.equal(typeof result.block, 'string')
-  assert.ok(result.block.includes('189'))
+  assert.ok(result.block.includes('189') || result.block.includes('357'))
+})
+
+await test('guardDocumentNumbers: 数字一致放行', () => {
+  const numbers = numberLedger.observeNumbers(numberLedger.initialState(), { text: '共 357 页' })
+  const state = { ...initialBehaviourState(), numbers }
+  const result = guardDocumentNumbers({ state, text: '一共 357 页，没有转义。', config: {} })
+  assert.equal(result.block, undefined)
+})
+
+await test('guardDocumentNumbers: 文档里没有数字也放行', () => {
+  const result = guardDocumentNumbers({ state: initialBehaviourState(), text: '先写背景，再写结论。', config: {} })
+  assert.equal(result.block, undefined)
+})
+
+await test('guardDocumentNumbers: behaviourGuards 关掉后放行', () => {
+  const numbers = numberLedger.observeNumbers(numberLedger.initialState(), { text: '共 357 页' })
+  const state = { ...initialBehaviourState(), numbers }
+  const result = guardDocumentNumbers({ state, text: '共写 189 页', config: { behaviourGuards: false } })
+  assert.equal(result.block, undefined)
 })
 
 await test('guardAssistantText: 正常文本放行', () => {
