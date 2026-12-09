@@ -188,5 +188,23 @@ await test('中断说明明确写着「不看报错文字」', () => {
   assert.match(message, /retro_report/)
 })
 
+await test('代码型宿主的成功调用算推进，不能恒为 0', () => {
+  // 实测事故（2026-12-08 另一台设备）：所有改动都发生在 run_code 内部，
+  // 而 MUTATING_TOOLS 只认 write/edit/multi_edit/apply_patch，
+  // 于是窗口里 progress 恒为 0 → 6 次调用后必然 blocked，且没有解锁入口。
+  assert.equal(classifyCall({ toolName: 'run_code', text: 'done' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'pwsh', text: 'ok' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'bash', text: 'ok' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'terminal', text: 'ok' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'run_code', text: 'Error: x', failed: true }), 'failure')
+})
+
+await test('纯读类工具不算推进', () => {
+  for (const name of ['read', 'read_image', 'grep', 'glob', 'list_projects', 'read_doc', 'search_docs', 'search_context']) {
+    assert.equal(classifyCall({ toolName: name, text: 'content' }), 'read', `${name} 不该算推进`)
+  }
+  assert.equal(classifyCall({ toolName: 'read', text: 'EACCES', failed: true }), 'failure')
+})
+
 console.log(`\nprogress-budget: ${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

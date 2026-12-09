@@ -941,6 +941,29 @@ await test('register_tool 少字段时，错误里带真实字段名', async () 
   await rm(storeDir, { recursive: true, force: true })
 })
 
+// blockedMessage 叫模型去调 project_docs_write → retro_report。这个 action 必须真的
+// 存在，否则「交复盘解锁」没有入口，任何宿主都会被永久卡在无进展中断里（死锁）。
+await test('retro_report 入口存在：缺段会点名，合格会解锁', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-retro-'))
+  const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-retro' }, sessions: { 'agent-retro': { header: { cwd: 'D:\\elsewhere' } } } })
+  plugin.apply(ctx, { storeDir })
+  const tool = registered.get('project_docs_write')
+  const blocked = await tool.execute({ action: 'retro_report', attempts: '改了 lib/main.js 的发布分支并重启两次' })
+  assert.equal(blocked.rule, 'retro', '缺段时要给 rule: retro，不能抛未知 action')
+  assert.match(String(blocked.message), /hypothesis/, '要点出缺的是哪一段')
+  const unlocked = await tool.execute({
+    action: 'retro_report',
+    attempts: '改了 lib/main.js 的发布分支并重启两次，界面还是空列表',
+    hypothesis: '存档数据在发布前还没写进 state.accounts',
+    next_approach: '先把存档 dump 成 JSON 看 accounts 字段，再改发布分支',
+  })
+  assert.equal(unlocked.ok, true, `合格复盘要能解锁：${JSON.stringify(unlocked)}`)
+  await rm(storeDir, { recursive: true, force: true })
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {
