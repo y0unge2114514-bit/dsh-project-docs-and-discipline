@@ -78,6 +78,7 @@ export function parseArgs(argv = []) {
     dryRun: null,
     yes: false,
     help: false,
+    resume: false,
     version: '',
     root: '',
     pat: '',
@@ -93,6 +94,10 @@ export function parseArgs(argv = []) {
     }
     if (arg === '--dry-run') {
       options.dryRun = true
+      continue
+    }
+    if (arg === '--resume') {
+      options.resume = true
       continue
     }
     if (arg === '--help' || arg === '-h') {
@@ -205,12 +210,24 @@ export async function checkWorktree(root, runFn = defaultRun) {
  */
 export async function checkTagExists(root, tag, runFn = defaultRun) {
   const result = await runFn('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], { cwd: root })
-  const exists = String(result.stdout ?? '')
+  const lines = String(result.stdout ?? '')
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    .some((line) => line.endsWith(`refs/tags/${tag}`))
-  return { exists, tag }
+  const exists = lines.some((line) => line.endsWith(`refs/tags/${tag}`))
+  // 注记 tag 会多出一行 `<sha>\trefs/tags/<tag>^{}`，那一行才是它指向的提交；
+  // 只拿 tag 对象自身的 sha 去和 HEAD 比，永远比不上，恢复模式就退化成永远拒绝。
+  const peeled = lines.find((line) => line.endsWith(`refs/tags/${tag}^{}`))
+  const direct = lines.find((line) => line.endsWith(`refs/tags/${tag}`))
+  const picked = peeled ?? direct ?? ''
+  const sha = picked.split(/\s+/)[0] ?? ''
+  return { exists, tag, sha, peeled: Boolean(peeled) }
+}
+
+/** 本地 HEAD 的提交号，用来判断「远端这个 tag 是不是正指着我要发的那个提交」。 */
+export async function headCommit(root, runFn = defaultRun) {
+  const result = await runFn('git', ['rev-parse', 'HEAD'], { cwd: root })
+  return String(result.stdout ?? '').trim()
 }
 
 /* ------------------------------------------------------------ 计划 */
@@ -295,6 +312,7 @@ export async function release(options = {}) {
     root = PLUGIN_ROOT,
     dryRun = true,
     yes = false,
+    resume = false,
     version = '',
     pat = '',
     remote = DEFAULT_REMOTE,
@@ -337,14 +355,26 @@ export async function release(options = {}) {
   }
 
   const tagState = await checkTagExists(root, tag, runFn)
+  let skipTagPush = false
   if (tagState.exists) {
-    return {
-      ok: false,
-      dryRun: false,
-      error: 'tag_exists',
-      tag,
-      hint: `${tag} 远端已存在。版本号发出去就是契约，要重发请先升版本号。`,
+    // 恢复模式只放行一种情况：远端这个 tag 正指着本地 HEAD 这个提交。
+    // 上一次发布可能已经推完 main+tag 却死在后面的步骤，留下孤儿 tag；
+    // 此时重发同一个版本号不会覆盖任何东西，但 tag 指向别的提交就必须拒绝。
+    const sameCommit = resume
+      ? tagState.sha.length > 0 && tagState.sha === (await headCommit(root, runFn))
+      : false
+    if (!sameCommit) {
+      return {
+        ok: false,
+        dryRun: false,
+        error: 'tag_exists',
+        tag,
+        hint: resume
+          ? `${tag} 远端已存在，但指向的提交和本地 HEAD 不同，不能覆盖。要么先升版本号，要么把本地调到那个提交。`
+          : `${tag} 远端已存在。版本号发出去就是契约，要重发请先升版本号（或加 --resume 补建缺失的 Release）。`,
+      }
     }
+    skipTagPush = true
   }
 
   const authRemote = withToken(remote, pat)
@@ -357,11 +387,15 @@ export async function release(options = {}) {
     return { ok: false, dryRun: false, error: 'push_main_failed', version: resolvedVersion, tag, steps: steps.map(redactStep) }
   }
 
-  // 2) 推 tag
-  const pushTag = await runFn('git', ['push', authRemote, tag], { cwd: root })
-  steps.push(recordStep('push-tag', pushTag))
-  if (!pushTag.ok) {
-    return { ok: false, dryRun: false, error: 'push_tag_failed', version: resolvedVersion, tag, steps: steps.map(redactStep) }
+  // 2) 推 tag（恢复模式下 tag 已在远端同一点上，跳过）
+  if (skipTagPush) {
+    steps.push({ id: 'push-tag', ok: true, skipped: true, detail: '远端 tag 已指向本地 HEAD，跳过' })
+  } else {
+    const pushTag = await runFn('git', ['push', authRemote, tag], { cwd: root })
+    steps.push(recordStep('push-tag', pushTag))
+    if (!pushTag.ok) {
+      return { ok: false, dryRun: false, error: 'push_tag_failed', version: resolvedVersion, tag, steps: steps.map(redactStep) }
+    }
   }
 
   // 3) 建 Release

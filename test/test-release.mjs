@@ -438,6 +438,87 @@ await test('令牌文件存在时不把内容打进输出（脚本只读 bytes�
   }
 })
 
+// 真实事故：首次发布在「推完 main 与 tag、读发布说明」那一步失败，留下孤儿 tag；
+// 之后每次重跑都被 tag_exists 挡住，Release 页面永远补不上。恢复模式只允许
+// 「tag 已存在且正好指向本地这个提交」这一种情况。
+const HEAD_SHA = 'a'.repeat(40)
+const OTHER_SHA = 'b'.repeat(40)
+const TAG_OBJECT = 'c'.repeat(40)
+
+await test('--resume：tag 已存在且指向同一提交时，跳过推 tag 直接补 Release', async () => {
+  let tagPushes = 0
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    resume: true,
+    version: '0.3.2',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.3.2',
+    runFn: async (command, args) => {
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) {
+        return {
+          ok: true,
+          code: 0,
+          stdout: `${TAG_OBJECT}\trefs/tags/v0.3.2\n${HEAD_SHA}\trefs/tags/v0.3.2^{}\n`,
+          stderr: '',
+        }
+      }
+      if (args.includes('rev-parse')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      if (args.includes('push')) {
+        if (args.includes('v0.3.2')) tagPushes += 1
+        return { ok: true, code: 0, stdout: '', stderr: '' }
+      }
+      if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":11}', stderr: '' }
+      if (args.some((a) => String(a).includes('/releases/tags/'))) {
+        return { ok: true, code: 0, stdout: '{"html_url":"https://github.com/o/r/releases/tag/v0.3.2"}', stderr: '' }
+      }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(tagPushes, 0, 'tag 已在远端同一点上，不该再推一次')
+})
+
+await test('--resume：tag 指向别的提交时仍然拒绝，不覆盖已发出去的版本号', async () => {
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    resume: true,
+    version: '0.3.2',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.3.2',
+    runFn: async (command, args) => {
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${OTHER_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
+      if (args.includes('rev-parse')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'tag_exists')
+})
+
+await test('不带 --resume 时，tag 已存在一律拒绝（行为不变）', async () => {
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    version: '0.3.2',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.3.2',
+    runFn: async (command, args) => {
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'tag_exists')
+})
+
 if (failures.length > 0) {
   for (const item of failures) console.log(`\n--- ${item.name} ---\n${item.error && item.error.stack}`)
 }

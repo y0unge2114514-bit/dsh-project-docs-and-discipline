@@ -21,6 +21,7 @@ const HELP = `
   （无参数）        只打印发布计划，一条命令都不执行
   --yes, -y         真发布（推 main、推 tag、建 Release、回读核对）
   --dry-run         即使前面写了 --yes 也只打印计划
+  --resume          远端已有同名 tag 且正指向本地 HEAD 时，跳过推 tag，只补建缺失的 Release
   --version <x.y.z> 覆盖要发布的版本号（默认读 package.json）
   --root <dir>      插件仓库根目录（默认脚本所在仓库）
   --remote <url>    git 远端（默认指向本插件仓库 ${REPOSITORY}）
@@ -65,6 +66,7 @@ const result = await release({
   root,
   dryRun: options.dryRun,
   yes: options.yes,
+  resume: options.resume,
   version: options.version,
   pat: token,
   remote: options.remote || undefined,
