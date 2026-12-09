@@ -494,6 +494,7 @@ await test('--resume：tag 指向别的提交时仍然拒绝，不覆盖已发�
       if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
       if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${OTHER_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
       if (args.includes('rev-parse')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      if (args.includes('merge-base')) return { ok: false, code: 1, stdout: '', stderr: '' }
       return { ok: true, code: 0, stdout: '', stderr: '' }
     },
   })
@@ -512,6 +513,58 @@ await test('不带 --resume 时，tag 已存在一律拒绝（行为不变）', 
     runFn: async (command, args) => {
       if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
       if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'tag_exists')
+})
+
+await test('--resume：tag 指向的提交已在 main 历史里（本次事故现场）也放行', async () => {
+  let tagPushes = 0
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    resume: true,
+    version: '0.3.2',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.3.2',
+    runFn: async (command, args) => {
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${OTHER_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
+      if (args.includes('rev-parse')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      // tag 指的那个提交是 HEAD 的祖先：内容已在 main 历史里，挪 tag 才是坏事
+      if (args.includes('merge-base')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('push')) {
+        if (args.includes('v0.3.2')) tagPushes += 1
+        return { ok: true, code: 0, stdout: '', stderr: '' }
+      }
+      if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":11}', stderr: '' }
+      if (args.some((a) => String(a).includes('/releases/tags/'))) {
+        return { ok: true, code: 0, stdout: '{"html_url":"https://github.com/o/r/releases/tag/v0.3.2"}', stderr: '' }
+      }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(tagPushes, 0, 'tag 已在 main 历史里，不该再推一次')
+})
+
+await test('--resume：tag 指向的提交不在 main 历史里时拒绝', async () => {
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    resume: true,
+    version: '0.3.2',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.3.2',
+    runFn: async (command, args) => {
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: `${OTHER_SHA}\trefs/tags/v0.3.2\n`, stderr: '' }
+      if (args.includes('rev-parse')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      if (args.includes('merge-base')) return { ok: false, code: 1, stdout: '', stderr: '' }
       return { ok: true, code: 0, stdout: '', stderr: '' }
     },
   })

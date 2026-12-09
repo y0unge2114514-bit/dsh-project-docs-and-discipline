@@ -230,6 +230,18 @@ export async function headCommit(root, runFn = defaultRun) {
   return String(result.stdout ?? '').trim()
 }
 
+/**
+ * 某个提交是否已在当前分支历史里。
+ *
+ * 恢复模式要靠它区分两种情况：tag 指向的提交**已经在 main 里**（内容发过、只是
+ * Release 页面没建成，挪 tag 反而会破坏它）vs tag 指向一个不相干的提交（必须拒绝）。
+ */
+export async function isAncestor(root, sha, runFn = defaultRun) {
+  if (typeof sha !== 'string' || sha.length === 0) return false
+  const result = await runFn('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: root })
+  return result.code === 0
+}
+
 /* ------------------------------------------------------------ 计划 */
 
 /**
@@ -361,7 +373,8 @@ export async function release(options = {}) {
     // 上一次发布可能已经推完 main+tag 却死在后面的步骤，留下孤儿 tag；
     // 此时重发同一个版本号不会覆盖任何东西，但 tag 指向别的提交就必须拒绝。
     const sameCommit = resume
-      ? tagState.sha.length > 0 && tagState.sha === (await headCommit(root, runFn))
+      ? tagState.sha.length > 0 &&
+        (tagState.sha === (await headCommit(root, runFn)) || (await isAncestor(root, tagState.sha, runFn)))
       : false
     if (!sameCommit) {
       return {
@@ -370,7 +383,7 @@ export async function release(options = {}) {
         error: 'tag_exists',
         tag,
         hint: resume
-          ? `${tag} 远端已存在，但指向的提交和本地 HEAD 不同，不能覆盖。要么先升版本号，要么把本地调到那个提交。`
+          ? `${tag} 远端已存在，但它指向的提交不在本地 main 历史里，不能覆盖。要么先升版本号，要么把本地调到那个提交。`
           : `${tag} 远端已存在。版本号发出去就是契约，要重发请先升版本号（或加 --resume 补建缺失的 Release）。`,
       }
     }
