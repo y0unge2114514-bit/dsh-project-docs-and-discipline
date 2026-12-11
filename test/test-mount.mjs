@@ -964,6 +964,114 @@ await test('retro_report 入口存在：缺段会点名，合格会解锁', asyn
   await rm(storeDir, { recursive: true, force: true })
 })
 
+// 后台任务回执：`/api/update` 转成 202 + jobId 之后，「拉完了」这件事必须由某一轮
+// 系统提示带回给模型 —— 否则模型永远不知道后台任务已经结束，前端也只是转圈。
+// 同时它只能报一次：没有去重的话，之后每轮都重复报同一个旧任务，白烧上下文预算。
+await test('后台任务结束后，回执进系统提示且只报一次', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-receipt-'))
+  try {
+    const cwd = 'D:\\work'
+    const { ctx, routes, handlers } = fakeCtx({ sessions: { 'agent-job': { header: { cwd } } } })
+    plugin.apply(ctx, {
+      storeDir,
+      // 绝不能让测试真跑 git：15 s 超时会把整套测试挂死。
+      updateRunner: async () => ({ ok: true, restart_required: true }),
+    })
+    const prefix = routes.find((route) => route.path === '/project-docs')
+    assert.ok(prefix, '未注册 /project-docs 路由')
+
+    const post = async (path, body) => {
+      const chunks = [Buffer.from(JSON.stringify(body))]
+      const request = {
+        method: 'POST',
+        url: `/project-docs${path}`,
+        headers: { 'sec-fetch-site': 'same-origin', 'x-project-docs': '1' },
+        async *[Symbol.asyncIterator]() {
+          for (const chunk of chunks) yield chunk
+        },
+      }
+      let text = ''
+      const response = {
+        statusCode: 0,
+        setHeader() {},
+        end(value) {
+          text = String(value ?? '')
+        },
+      }
+      await prefix.handler(request, response)
+      return { status: response.statusCode, body: JSON.parse(text || 'null') }
+    }
+    const get = async (path) => {
+      const request = {
+        method: 'GET',
+        url: `/project-docs${path}`,
+        headers: { 'sec-fetch-site': 'same-origin', 'x-project-docs': '1' },
+        async *[Symbol.asyncIterator]() {},
+      }
+      let text = ''
+      const response = {
+        statusCode: 0,
+        setHeader() {},
+        end(value) {
+          text = String(value ?? '')
+        },
+      }
+      await prefix.handler(request, response)
+      return { status: response.statusCode, body: JSON.parse(text || 'null') }
+    }
+
+    const started = await post('/api/update', { confirm: true })
+    assert.equal(started.status, 202, `拉取应立刻放人（202），实际 ${started.status}`)
+    assert.equal(typeof started.body?.jobId, 'string', `没有回 jobId：${JSON.stringify(started.body)}`)
+
+    // 轮询到终态；不用长等待，任务本身就是毫秒级。
+    let jobs = []
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const listed = await get('/api/jobs')
+      jobs = Array.isArray(listed.body?.jobs) ? listed.body.jobs : []
+      const task = jobs.find((job) => job.id === started.body.jobId)
+      if (task !== undefined && (task.state === 'done' || task.state === 'failed')) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const task = jobs.find((job) => job.id === started.body.jobId)
+    assert.equal(task?.state, 'done', `任务没到终态：${JSON.stringify(task)}`)
+
+    const agentHandlers = []
+    const agent = {
+      id: 'agent-job',
+      ctx: {
+        get: (name) => (name === 'systemPrompt' ? {} : undefined),
+        on: (name, fn) => {
+          agentHandlers.push({ name, fn })
+        },
+        effect: (fn) => {
+          fn()
+        },
+      },
+    }
+    for (const entry of handlers.filter((item) => item.name === 'agent/created')) await entry.fn({ agent })
+    const assemble = agentHandlers.find((entry) => entry.name === 'system-prompt/assemble')
+    assert.ok(assemble, '没有注册 system-prompt/assemble 处理器')
+
+    const readPrompt = async () => {
+      const assembly = { contexts: [] }
+      await assemble.fn(assembly, {}, async () => assembly)
+      return assembly.contexts.find((entry) => entry.name === 'project-docs-supervisor')?.text ?? ''
+    }
+    const first = await readPrompt()
+    assert.match(first, /后台任务回执/, `回执没进系统提示；实际：${first.slice(-400)}`)
+    assert.match(first, /完成/, '回执要说明结果')
+
+    const second = await readPrompt()
+    assert.doesNotMatch(second, /后台任务回执/, '同一个任务被重复报了两次')
+  } finally {
+    await rm(storeDir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {

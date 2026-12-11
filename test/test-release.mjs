@@ -472,7 +472,7 @@ await test('--resume：tag 已存在且指向同一提交时，跳过推 tag 直
       }
       if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":11}', stderr: '' }
       if (args.some((a) => String(a).includes('/releases/tags/'))) {
-        return { ok: true, code: 0, stdout: '{"html_url":"https://github.com/o/r/releases/tag/v0.3.2"}', stderr: '' }
+        return { ok: true, code: 0, stdout: '{"html_url":"https://example.com/r/releases/tag/v0.3.2"}', stderr: '' }
       }
       return { ok: true, code: 0, stdout: '', stderr: '' }
     },
@@ -542,7 +542,7 @@ await test('--resume：tag 指向的提交已在 main 历史里（本次事故�
       }
       if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":11}', stderr: '' }
       if (args.some((a) => String(a).includes('/releases/tags/'))) {
-        return { ok: true, code: 0, stdout: '{"html_url":"https://github.com/o/r/releases/tag/v0.3.2"}', stderr: '' }
+        return { ok: true, code: 0, stdout: '{"html_url":"https://example.com/r/releases/tag/v0.3.2"}', stderr: '' }
       }
       return { ok: true, code: 0, stdout: '', stderr: '' }
     },
