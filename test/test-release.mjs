@@ -188,10 +188,10 @@ await test('checkTagExists 远端没有该 tag 时返回 false', async () => {
 
 /* ------------------------------------------------ 计划与执行 */
 
-await test('buildPlan 按「推 main → 推 tag → 建 Release → 回读核对」排序', () => {
+await test('buildPlan 按「推 main → 建本地 tag → 推 tag → 建 Release → 回读核对」排序', () => {
   const plan = buildPlan({ version: '0.3.2', tag: TAG, remote: FAKE_REMOTE })
   const ids = plan.map((step) => step.id)
-  assert.deepEqual(ids, ['push-main', 'push-tag', 'create-release', 'verify-release'])
+  assert.deepEqual(ids, ['push-main', 'create-tag', 'push-tag', 'create-release', 'verify-release'])
 })
 
 await test('buildPlan 的每一步都带可读说明，不只有命令', () => {
@@ -570,6 +570,73 @@ await test('--resume：tag 指向的提交不在 main 历史里时拒绝', async
   })
   assert.equal(result.ok, false)
   assert.equal(result.error, 'tag_exists')
+})
+
+/* ------------------------------------ 本地 tag 是谁建的（2026-12-11 事故） */
+
+// 事故现场：在干净仓库里发 0.6.0，脚本只查远端有没有 tag，从不看本地有没有——
+// `git push <remote> v0.6.0` 直接报 `src refspec v0.6.0 does not match any`。
+// 历史的 tag 全是手工建的，脚本一直白占这个假设。发布流程必须自己把 tag 建起来。
+
+await test('本地没有 tag 时，发布流程自己创建注记 tag 再推', async () => {
+  const calls = []
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    version: '0.6.0',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.6.0',
+    runFn: async (command, args) => {
+      calls.push(args.join(' '))
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      // 本地 refs/tags/v0.6.0 不存在 → rev-parse --verify 失败
+      if (args.includes('--verify')) return { ok: false, code: 1, stdout: '', stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":12}', stderr: '' }
+      if (args.some((a) => String(a).includes('/releases/tags/'))) {
+        return { ok: true, code: 0, stdout: '{"html_url":"https://example.com/r/releases/tag/v0.6.0"}', stderr: '' }
+      }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.ok(
+    calls.some((line) => line.startsWith('tag -a v0.6.0')),
+    `没有创建本地 tag，实际执行：${JSON.stringify(calls)}`,
+  )
+  const tagIndex = calls.findIndex((line) => line.startsWith('tag -a v0.6.0'))
+  const pushIndex = calls.findIndex((line) => line.startsWith('push') && line.includes('v0.6.0'))
+  assert.ok(pushIndex > tagIndex, '推 tag 必须发生在建 tag 之后')
+})
+
+await test('本地 tag 已存在时不再重复创建', async () => {
+  const calls = []
+  const result = await release({
+    root: '/repo',
+    dryRun: false,
+    yes: true,
+    version: '0.6.0',
+    pat: FAKE_TOKEN,
+    readFileFn: () => '# v0.6.0',
+    runFn: async (command, args) => {
+      calls.push(args.join(' '))
+      if (args.includes('status')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('--verify')) return { ok: true, code: 0, stdout: `${HEAD_SHA}\n`, stderr: '' }
+      if (args.includes('ls-remote')) return { ok: true, code: 0, stdout: '', stderr: '' }
+      if (args.includes('POST')) return { ok: true, code: 0, stdout: '{"id":13}', stderr: '' }
+      if (args.some((a) => String(a).includes('/releases/tags/'))) {
+        return { ok: true, code: 0, stdout: '{"html_url":"https://example.com/r/releases/tag/v0.6.0"}', stderr: '' }
+      }
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(
+    calls.filter((line) => line.startsWith('tag -a')).length,
+    0,
+    `本地 tag 已存在还去建，会覆盖已发出去的锚点：${JSON.stringify(calls)}`,
+  )
 })
 
 if (failures.length > 0) {

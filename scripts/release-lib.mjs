@@ -242,11 +242,41 @@ export async function isAncestor(root, sha, runFn = defaultRun) {
   return result.code === 0
 }
 
+/**
+ * 本地是否已经有这个 tag。
+ *
+ * 2026-12-11 的事故：在干净仓库里发 0.6.0，`git push <remote> v0.6.0` 报
+ * `src refspec v0.6.0 does not match any` —— 因为流程只查**远端**有没有 tag，
+ * 从没看过本地，而历史的 tag 全是手工建的。发布流程必须自己把锚点建起来。
+ */
+export async function localTagExists(root, tag, runFn = defaultRun) {
+  const result = await runFn('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], { cwd: root })
+  return result.code === 0
+}
+
+/**
+ * 本地没有就建注记 tag；已有则原样不动（绝不覆盖已发出去的锚点）。
+ */
+export async function ensureLocalTag(root, tag, runFn = defaultRun, log = () => {}) {
+  if (await localTagExists(root, tag, runFn)) {
+    return { ok: true, created: false }
+  }
+  const result = await runFn('git', ['tag', '-a', tag, '-m', `release ${tag}`], { cwd: root })
+  if (!result.ok) {
+    return { ok: false, created: false, stderr: String(result.stderr ?? '') }
+  }
+  log(`  本地没有 ${tag}，已创建注记 tag`)
+  return { ok: true, created: true }
+}
+
 /* ------------------------------------------------------------ 计划 */
 
 /**
- * 发布分四步，顺序不可换：main 先落地，tag 才有意义；Release 建在 tag 上，
+ * 发布分五步，顺序不可换：main 先落地，tag 才有意义；Release 建在 tag 上，
  * 最后回读一次确认它真的存在（不是「接口返回 201 就算完」）。
+ *
+ * 第 2 步是「本地建 tag」——它曾经不存在，于是干净仓库上发新版本必定
+ * `src refspec ... does not match any`。
  */
 export function buildPlan({ version, tag, remote = DEFAULT_REMOTE, root = PLUGIN_ROOT } = {}) {
   const authRemote = withToken(remote, '<token>')
@@ -258,6 +288,14 @@ export function buildPlan({ version, tag, remote = DEFAULT_REMOTE, root = PLUGIN
       args: ['push', authRemote, 'main'],
       cwd: root,
       detail: '先推提交，保证 tag 指向的对象远端已经有了',
+    },
+    {
+      id: 'create-tag',
+      title: `本地建注记 tag ${tag}（已存在则不动）`,
+      command: 'git',
+      args: ['tag', '-a', tag, '-m', `release ${tag}`],
+      cwd: root,
+      detail: '没有本地 tag 就推不出去：src refspec does not match any',
     },
     {
       id: 'push-tag',
@@ -404,6 +442,20 @@ export async function release(options = {}) {
   if (skipTagPush) {
     steps.push({ id: 'push-tag', ok: true, skipped: true, detail: '远端 tag 已指向本地 HEAD，跳过' })
   } else {
+    // 本地 tag 必须存在，否则 `git push <remote> <tag>` 报 src refspec does not match any。
+    const tagReady = await ensureLocalTag(root, tag, runFn, log)
+    steps.push({ id: 'create-tag', ok: tagReady.ok, created: tagReady.created })
+    if (!tagReady.ok) {
+      return {
+        ok: false,
+        dryRun: false,
+        error: 'tag_create_failed',
+        version: resolvedVersion,
+        tag,
+        hint: `本地建 tag 失败：${tagReady.stderr.split('\n')[0] || '未知原因'}`,
+        steps: steps.map(redactStep),
+      }
+    }
     const pushTag = await runFn('git', ['push', authRemote, tag], { cwd: root })
     steps.push(recordStep('push-tag', pushTag))
     if (!pushTag.ok) {
