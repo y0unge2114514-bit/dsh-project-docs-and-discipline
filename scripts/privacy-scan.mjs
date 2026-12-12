@@ -285,6 +285,9 @@ const CATEGORIES = [
         'google.com', 'mozilla.org', 'w3.org', 'www.w3.org', 'json-schema.org',
         'jsdelivr.net', 'unpkg.com', 'cdnjs.com', 'openai.com',
         'anthropic.com', 'electronjs.org', 'cordis.top',
+        // Shields.io 徽标托管：README 里的 powered-by-dsh 徽标是公开 CDN，
+        // 不是自建域名；不放行会让每份带徽标的 README 都被误报。
+        'img.shields.io', 'shields.io',
       ]
       if (KNOWN.includes(lower)) return true
       // GitHub 的子域（raw / objects / gist / api …）都是公开基础设施，不是私有主机。

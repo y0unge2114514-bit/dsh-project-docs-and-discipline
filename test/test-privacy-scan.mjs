@@ -288,6 +288,12 @@ test('扫描器源码自身被跳过（依赖入口行为）', () => {
   assert.equal(findings.length, 0)
 })
 
+test('README 的 shields 徽标不算自建域名', () => {
+  const line = '[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)'
+  const findings = scanText(line)
+  assert.equal(findings.length, 0)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {
