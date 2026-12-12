@@ -1,5 +1,10 @@
 # dsh-project-docs
 
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+[![](https://img.shields.io/badge/version-0.7.0-4D6BFE?style=flat-square)](docs/RELEASE-0.7.0.md)
+[![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
+
 多 Agent 协作文档中心，为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供**可验证的编程纪律**。
 
 多个 Agent 并行改同一个工作区时，「谁读了文档、谁在改哪块、结论有没有证据」通常靠自觉。这个插件把这些变成流程里绕不过去的约束：项目文档库管上下文，统一信息库管共享事实，门禁管动作。
@@ -134,5 +139,3 @@ docs/                    详细纪律与实现记录
 [MIT](LICENSE)
 
 实现细节与历史事故分析见 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)。
-
-[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
