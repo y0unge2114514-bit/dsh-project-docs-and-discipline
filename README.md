@@ -381,6 +381,32 @@ project_docs → { "action": "tool_stats" }
 0.5.1 的测试没有走写文档这条路径，所以 668 条断言全绿也没拦住。0.5.2 把状态表提到 `apply` 作用域，
 并给 `retro_report` 补了挂载测试。
 
+## 对齐边界与脚本配给（0.7.0）
+
+这一版加两条门禁，都只读工具参数、纯机器可判；默认开启，`behaviourGuards: false` 一并关掉。
+
+### grill：没对齐边界就不写产品代码
+
+参考 grill-with-docs 的做法：动手前持续追问，一次一个问题并附推荐答案；能自己查的事实自己查，只问「需要人类决定」的事。插件把这件事固化成一个门：
+
+- 会话里第一次写产品代码（`write`/`edit`/`multi_edit`/`apply_patch`）之前，必须先问 1–3 个带推荐选项的问题（**目标** / **明确不做** / **验收**），答案落成项目文档 `SCOPE.md`（`write_doc`，项目类别）；
+- 没有契约就写代码 → 那次调用被拦，拦截文案直接给出问题清单与 `SCOPE.md` 的四个小节；
+- 契约已覆盖本轮时，用 `append_doc` 追加一行「本轮确认：…」即可，不重问；
+- 写文档本身不受这条门禁约束（否则「先写契约才能写代码」就是自锁）；子 agent 视为已对齐；
+- 开关 `grillGate: false`。
+
+### 脚本配给：不为每个常量各写一份
+
+事故原型：只为改生成数量，写了 `gen-100.mjs` + `gen-200.mjs`，内容只差一个常量。
+
+- 源码规范化（去整行注释、数字字面量→`<n>`）后与本次会话已写脚本比行级 shingle 相似度，≥ **0.85** 视为复制 → 拦，并指出差异点（如 `100 → 200`）；
+- 同一会话新建的第 **3** 个脚本 → 拦；
+- 例外：脚本首行写 `no-param-merge: <理由>` 一次性放行；
+- `lib/`、`src/`、`test/` 目录里的 `.js/.ts` 算产品代码、不算一次性脚本；
+- 开关 `scriptRationGuard: false`。
+
+替代做法永远优先：一个脚本、数量做参数（`gen(n)` / `--count n`），或一个配置数组循环所有取值。
+
 ## 版本与更新
 
 侧边栏标题右侧有一个版本徽章。点它检查是否有新版本；有新版本时徽章变橙，并出现「拉取新版」按钮。
@@ -456,7 +482,7 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `repeatReadBlocks` | `5` | 重复读取拦截的预算 |
 | `compilerFirstGuard` | `true` | 报错后拦「逐字读代码」与「同一文件反复重读」，每次最多 5 次；`false` 关闭 |
 | `compilerFirstBlocks` | `5` | 两类拦截各自的预算，用完自动放行 |
-| `behaviourGuards` | `true` | 行为门禁总开关（0.5.0 起）；`false` 一次关掉下面九项 |
+| `behaviourGuards` | `true` | 行为门禁总开关（0.5.0 起）；`false` 一次关掉下面十一项（0.7.0 起含 grill / 脚本配给） |
 | `progressBudget` | `true` | 无进展检测：连续多次工具调用没有新信息时，要求先写出「假设 + 下一步换法」的复盘 |
 | `traceHypothesis` | `true` | 复盘去重：同一假设重复提交会被打回，逼着换假设 |
 | `attemptBudget` | `true` | 重启/打补丁预算：同一文件反复改、无验证反复重启会被升级为「换机制」要求 |
@@ -467,6 +493,8 @@ Release 正文用 `fs.readFileSync` 读 Markdown 后拼 JSON，**不要用 Power
 | `deliverableContract` | `true` | 交付物完整性：声明交付却少于 `minFiles` 个文件时打回 |
 | `deliverableMinFiles` | `5` | 交付物最少文件数 |
 | `numberLedger` | `true` | 数字账本：文档里的数字与账本不一致时打回 |
+| `grillGate` | `true` | 0.7.0 起：没和人类把本轮目标/边界/验收写成 `SCOPE.md` 之前，拒绝写产品代码；初始提问 1–3 个带推荐选项；`false` 关闭 |
+| `scriptRationGuard` | `true` | 0.7.0 起：只差常量的复制脚本（相似度 ≥0.85）与同会话第 3 个脚本会被拦；`no-param-merge:` 可声明例外；`false` 关闭 |
 
 ## 目录
 

@@ -102,7 +102,7 @@ await test('guardToolCall: 同一文件连改 3 次后拒绝写入', () => {
   let attempt = attemptBudget.emptyAttempts()
   for (let i = 0; i < 3; i += 1) attempt = attemptBudget.noteStep(attempt, 'patch', { file: 'lib/a.js' })
   const state = { ...initialBehaviourState(), attempt }
-  const result = guardToolCall({ state, toolName: 'edit', args: { path: 'lib/a.js' }, config: {} })
+  const result = guardToolCall({ state, toolName: 'edit', args: { path: 'lib/a.js' }, config: { grillGate: false } })
   assert.equal(typeof result.block, 'string')
   assert.ok(result.block.includes('lib/a.js'))
 })
