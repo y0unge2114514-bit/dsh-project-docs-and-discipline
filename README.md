@@ -7,135 +7,363 @@
 
 多 Agent 协作文档中心，为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供**可验证的编程纪律**。
 
-多个 Agent 并行改同一个工作区时，「谁读了文档、谁在改哪块、结论有没有证据」通常靠自觉。这个插件把这些变成流程里绕不过去的约束：项目文档库管上下文，统一信息库管共享事实，门禁管动作。
+它解决一个具体问题：多个 Agent 并行改同一个工作区时，谁在读文档、谁在改哪块、结论有没有证据——全靠自觉。这个插件把这些变成流程里无法忽略的约束，而不是提示词里的一句建议。
+
+- **一个真相源**：项目文档 / 合作文档 / 凭证区 / 双留言板 / 公共工具库 / 统一信息库，落在同一处。
+- **写操作不会互相覆盖**：文档走 CAS，留言板 append-only，共享资源（端口 / 磁盘 / 缓存 / 计划任务）走带修订号的信息库。
+- **门禁由代码执行**：写门禁、认领门禁、证据门禁、断路器、长命令、重复读取、行为门禁（含 0.7.0 的 grill 与脚本配给）。
 
 ## 安装
 
-通过插件管理器装本地目录或包名：
-
 ```js
+// 通过插件管理器，指向本地目录或包名
 plugin_manager({ action: "install_bundle", target: "C:\\path\\to\\dsh-project-docs" })
 ```
 
-装完写进 profile 的 `cordis.patch.yml`，然后**重启 DSH**（Host 半只在进程启动时加载）：
+安装后重启 Harness（Host 半只在进程启动时加载一次）。配置写在 DSH profile 的 `cordis.patch.yml`：
 
 ```yaml
 - id: project-docs
   name: '@local/dsh-project-docs'
   config:
-    storeDir: ''            # 留空回退 <DSH_HOME>/project-docs，或设 DSH_DOCS_STORE
+    storeDir: ''          # 留空回退 <DSH_HOME>/project-docs；或设 DSH_DOCS_STORE
     disciplineGuard: true
     claimGuard: true
     proofGate: true
+    docNeedGate: true
+    sleepGuard: true
+    askGuard: true
+    estimateGate: true
     projectBinding: true
+    subagentTeam: true
+    longCommandGuard: true
+    repeatReadGuard: true
+    compilerFirstGuard: true
 ```
 
-## 两个工具面
+完整配置项见[配置](#配置)。卸载用插件管理器的 `remove_bundle`。
 
-| 工具 | action |
+## 快速上手
+
+```js
+// 第一次进一个项目
+project_docs({ action: "list_projects" })                      // 有没有库？没有就建
+project_docs_write({ action: "create_project", project, title, root })
+project_docs({ action: "read_doc", project, doc_name: "PROJECT.md" })
+project_docs_write({ action: "claim_work", project, agent, scope, ttl_minutes: 120 })
+
+// 干活期间
+project_docs({ action: "search_docs", project, query: "旧结论" })   // 先查历史，别重造轮子
+kb({ action: "view", project })                                   // 共享资源当前值
+project_docs_write({ action: "append_doc", project, doc_name: "WORKLOG", content: "..." })
+
+// 收工
+project_docs_write({ action: "verify_deliverable", project, target, summary, evidence })
+project_docs_write({ action: "release_claim", project, agent, claim_id })
+```
+
+## 能力总览
+
+| 能力 | 说明 |
 | --- | --- |
-| `project_docs`（读） | `list_projects` `list_docs` `read_doc` `search_docs` `list_messages` `find_tools` `list_claims` `status` `tool_stats` |
-| `project_docs_write`（写） | `write_doc` `append_doc` `post_message` `register_tool` `create_project` `bind_project` `claim_work` `release_claim` `verify_deliverable` `trace_report` `retro_report` `bundle_check` |
-| `kb`（统一信息库） | `status` `list` `get` `history` `view` `create_resource` `record_change` `audit` `gate` `refresh_views` |
+| **文档库** | 项目文档 / 合作文档 / 凭证区 / 双留言板 / 公共工具库，写入走 CAS 防覆盖 |
+| **统一信息库** | 跨项目共享事实（端口、磁盘、缓存配额、计划任务）带版本控制与强制留痕，见[下文](#统一信息库kb) |
+| **认领协作** | 动手前登记「谁 / 做什么 / 只动哪里」，带过期租约；他人认领期间写操作被拒 |
+| **纪律门禁** | 写门禁、读文档门禁、证据门禁、断路器、等待与提问纪律，全部代码强制 |
+| **行为门禁（0.5.0+）** | 无进展检测、假设去重、重启预算、schema 契约、交付物完整性、数字账本、等待纪律 |
+| **对齐门禁（0.7.0）** | grill：没写成 `SCOPE.md` 不许写产品代码；脚本配给：不为每个常量复制一份脚本 |
+| **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
+| **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
+| **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
+| **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、45 套回归测试 / 726 项 |
 
-## 核心概念
+## 两个工具
 
-**1. 项目文档库**：每个项目一份 `PROJECT.md`（是什么 / 入口 / 现状）与 `COLLAB.md`（红线 / 占用 / 不要回退的修复），另有凭证区、双留言板、公共工具库、带租约的认领。防覆盖靠两条：留言板 append-only（每贴一个不可变文件），文档 compare-and-set（覆盖必须带 `read_doc` 的 `base_hash`）。
+### `project_docs`（只读）
 
-**2. 统一信息库**：共享资源只有一个真相源。同一台机器、同一批端口、同一块盘被多个项目依赖时，各自记一份就会出现「A 设缓存 40G，B 划走 5GB，下一个 Agent 仍按 40G 规划」。
-
-- 改值必须 `record_change`，带 `author` + `reason`（≥8 字）+ `projects`，旧值原样留档，CHANGELOG 自动生成；
-- 修订只追加（`O_EXCL`），`expect_revision` 不符即拒绝；
-- 每完成一个阶段必须 `audit` 核对，否则 `gate` 拒绝；
-- 两个项目文档说法不一致时**不自行择一**，标「待人工裁定」交人类。
-
-**3. 协作**：动手前 `list_claims` 看有没有人撞车 → `claim_work`（agent / scope / ttl）登记 → 里程碑更新进度 → 收工 `release_claim` 并写 handoff。同项目多认领时双方必须互相留言，不是各占一块。
-
-**4. 证据与断路器**：说「已完成」前要 `verify_deliverable`；给了 `checks` 插件会自己 stat / md5 / 发 HTTP 观测（`file` / `same` / `http`，不通就写 `"expect": "unreachable"`）。**登记只核对证据文字是否完整，不判断真假**——汇报时说明证据是自陈的。同一失败连续 2 次触发断路器，须 `trace_report` 提交消费端「文件:行号」调用栈才解锁。
-
-## 门禁一览
-
-| 门禁 | 拦住什么 |
+| action | 作用 |
 | --- | --- |
-| 读文档 / 认领 | 没读 `PROJECT.md`、`COLLAB.md` 就写；他人认领期间写入 |
-| 项目归属 | 路径归属有歧义时强制问一次，之后记入 `bindings.json`；写入目标与绑定不符也拦 |
-| 提问与计划 | 提问不带选项；按时长档位该给计划却没给 |
-| 等待 / 长命令 / 超时 | 前台 `sleep` >5s；预计 >30s 的命令没带 `run_in_background`；`timeoutMs` >120s |
-| 重复读 / 编译器优先 | 文件没变过又重读；刚报语法错却逐字读代码 |
-| 证据 / 断路器 | 无证据宣称完成；同种失败 2 次跳闸 |
-| 行为门禁（十一项） | 无进展空转、复盘换汤不换药、同文件反复改、`job_output` 长阻塞、schema 列名不在账本、交付文件数不足、文档数字与实测不符、复制脚本 |
+| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建 |
+| `list_projects` | 全部项目：文档数、活跃认领数 |
+| `list_docs` | 一个项目的全部文档（项目文档 → 合作文档 → 凭证区） |
+| `read_doc` | 读一份文档，返回 `base_hash`（覆盖写时必带）；同时报告该项目活跃认领 |
+| `search_docs` | 跨项目关键词检索，**含已归档**文档；旧 bug 先搜这里 |
+| `list_messages` | 留言板：`human`（人类给 agent 的留言）/ `agent`（交接、认领、警告） |
+| `list_claims` | 活跃认领：对方 agent / scope / progress / next_step |
+| `find_tools` | 公共工具库检索：名字、摘要、命令、用法、标签 |
+| `tool_stats` | 各工具调用次数 / 返回字节 / 重复次数——先度量再优化 |
 
-行为门禁总开关 `behaviourGuards: false`，也可单项关（如 `numberLedger: false`）。完整规则见 [docs/DISCIPLINE.md](docs/DISCIPLINE.md)。
+### `project_docs_write`
 
-## 0.7.0：先对齐边界，再动手
+| action | 作用 | 要点 |
+| --- | --- | --- |
+| `create_project` | 建项目（id / title / root） | 是「建库」入口，先问人类归哪个项目 |
+| `bind_project` | 记下本会话项目归属 | `"none"` = 只回答不写文档不认领 |
+| `write_doc` | 覆盖写一份文档 | 必须带 `read_doc` 的 `base_hash`，CAS |
+| `append_doc` | 追加一条带日期的内容 | 用于 `WORKLOG` 进度；不存在则建 |
+| `post_message` | 往留言板追加一条 | append-only；`to` 指定收件 agent |
+| `register_tool` | 登记可复用脚本 | 名字 / 摘要 / 命令 / 用法 / 标签 |
+| `claim_work` | 登记或续约认领 | `claim_id` + `progress` + `next_step` 更新进度 |
+| `release_claim` | 释放认领 | 收工必做 |
+| `verify_deliverable` | 登记交付证据 | 三维度：请求 / 文件 / 环境；可带机器取证 `checks` |
+| `trace_report` | 提交消费端真因分析 | 连续两次同种失败后用来解锁写权限 |
+| `retro_report` | 无进展复盘 | 假设 + 实际尝试 + 换掉的做法；重复假设会被拒 |
+| `bundle_check` | 比对源目录与打包产物 | 防止整块目录被漏进包 |
 
-**grill**：会话里第一次写产品代码前，必须先问 1–3 个带推荐选项的问题（目标 / 明确不做 / 验收），答案落成项目文档 `SCOPE.md` 四节（本轮目标 / 明确不做 / 验收标准 / 决策记录）。写文档本身与子 agent 豁免；契约变了用 `append_doc` 追加，不重问。开关 `grillGate`。
+## 数据布局
 
-**脚本配给**：源码规范化后与本次会话已写脚本比行级 shingle 相似度，≥ **0.85** 视为复制（只差一个常量）→ 拦；同会话第 **3** 个新脚本 → 拦；确实要拆开就在首行写 `no-param-merge: <理由>`；`lib/ src/ test/` 里的 js/ts 算产品代码。开关 `scriptRationGuard`。
+```
+<storeDir>/
+  projects/<id>/project.json            项目元信息
+  projects/<id>/docs/project/*.md       项目文档（是什么 / 入口 / 现状）
+  projects/<id>/docs/collab/*.md        合作文档（红线 / 占用 / 不要回退的修复）
+  projects/<id>/docs/credential/*.md    凭证区（按需读，不进常规阅读流）
+  projects/<id>/archive/                已归档（不展示，可恢复）
+  projects/<id>/board/{human,agent}/    留言板（每贴一个不可变文件）
+  projects/<id>/tools/*.json            公共工具库登记
+  projects/<id>/claims/                 活跃认领（带过期租约）
+  kb/                                   统一信息库
+```
 
-正确做法永远是一个脚本、数量做参数（`gen(n)` / `--count n`），或一个配置数组循环所有取值。
+两个防覆写机制：
+
+1. **留言板 append-only** —— 每条留言是独立不可变 JSON 文件，并发发帖不会互相覆盖。
+2. **文档 compare-and-set** —— 覆盖已有文档必须携带 `read_doc` 返回的 `base_hash`，不匹配则拒绝并回传当前内容。
+
+## 核心机制
+
+### 文档分区与读取顺序
+
+| 分区 | 内容 | 何时读 |
+| --- | --- | --- |
+| 项目文档 `docs/project/` | 项目是什么 / 入口在哪 / 现状 | 开工第一件事 |
+| 合作文档 `docs/collab/` | 红线、占用、不要回退的修复 | 动手之前 |
+| 凭证区 `docs/credential/` | 连接参数与密钥 | 真要连的时候，读完不外发 |
+
+`search_docs` 默认把归档一起检索（`include_archived` 默认开）：库里常有过往结论，先搜再研究；没命中才从零入手，入手后把结论回写。
+
+### 认领与跨会话协作
+
+1. 动手前 `list_claims`：同项目有人认领 → 先留言协商，不要直接开工。
+2. 确认不撞车后 `claim_work`（agent / scope / ttl_minutes），scope 要写到别人能判断是否重叠。
+3. 认领不是分地盘：对方进度变了先 `list_claims` 看清再动；每完成里程碑用 `claim_id` 更新 `progress` / `next_step`。
+4. 跨会话用 `post_message` + `to` 指定对方会话标签；`send_message` 给子 agent。
+5. 收工 `release_claim`、在 Agent 留言板写交接（`message_kind: "handoff"`），时效内容进 `WORKLOG` 而不是塞 `docs/`。
+
+多个子 agent 并行时：按 cwd 统计存活数量，临近或达到上限（默认 4）时系统提示里点名可复用的那几个。
+
+## 统一信息库（kb）
+
+项目文档按项目分开，但**共享资源只有一个**：同一台 VPS、同一批端口、同一块盘被多个项目同时依赖。各自记在各处，就会出现「A 把缓存设成 40G，B 划走 5GB，最后只剩 35G，而下一个 Agent 按 40G 去规划」。
+
+`kb/` 是这类资源的唯一真相源：
+
+```
+kb/
+  RESOURCES.json                     当前值与索引
+  rev/<key>/<rev>-<hash>.json        不可变修订（一次改动一个文件）
+  changes/<time>-<key>-<rev>.json    变更流水（append-only）
+  CHANGELOG.md                       自动生成，勿手改
+  views/<projectId>.json             每个项目的消费视图
+  LOCK.json                          跨进程写锁
+```
+
+| action | 用途 |
+| --- | --- |
+| `view` / `list` / `get` | 读当前值（项目相关条目 + 别处的 critical 资源） |
+| `create_resource` | 新建条目（只用于不存在的条目；已存在的用 `record_change`） |
+| `record_change` | 改值并留痕：`author` + `reason`（≥8 字）+ `projects`，旧值原样存档 |
+| `audit` | 每完成一个阶段，把确认过的条目登记为「已核对」，否则 `gate` 拒绝 |
+| `gate` | 门禁判定：本项目相关条目是否都已核对 |
+| `history` | 某个 key 的修订历史 |
+| `refresh_views` | 重建项目视图 |
+
+四条强制约束：
+
+1. **改动必须留痕** —— 缺 `author` / `reason` / `projects` 一律拒绝；旧值原样存档，CHANGELOG 自动生成。
+2. **只追加** —— 修订文件用 `O_EXCL` 创建，同一修订号不可能写两份；`expect_revision` 不符则回传当前值与拒绝。
+3. **阶段更新强制** —— 每完成一个小阶段必须 `audit` 登记核对，否则 `gate` 不放行；别人在你之后改了值，你之前的核对自动失效。
+4. **消费关系只增不减** —— B 划走 5GB 后即使 C 再改自己的配额，B 仍在依赖列表里。
+
+冲突不自行裁定：两个项目文档说法不一致时，以「待人工裁定」入库并写明各方原话，由人拍板。
+
+示例（就是开头那个场景）：
+
+```js
+kb({ action: "record_change", key: "cache.media.disk",
+     value: "35G（已分配；A 原设 40G，B 项目划走 5GB）",
+     author: "proj-b-agent",
+     reason: "B 项目需要 5GB 缓存，剩余 35G 供 A 使用",
+     projects: ["proj-a", "proj-b"], expect_revision: 3 })
+```
+
+## 证据与交付
+
+`verify_deliverable` 记录的是**证明**，不是承诺。三个维度都要覆盖：
+
+| 维度 | 证据形态 |
+| --- | --- |
+| 请求 | `curl -i` 的响应行、ETag、实际字节数 |
+| 文件 | 解包后的目录清单与大小（别只报 zip 大小） |
+| 环境 | 远端与本机的 md5 / 时间戳对照 |
+
+可以带机器取证 `checks`（`kind: file / http / same`，由插件自己观测 stat、md5、HTTP），比纯文字更可信——注意它只核对证据形状，**登记不等于证据成立**。
+
+- `bundle_check`：源目录 vs 包内清单，整块目录漏掉最常见。
+- `trace_report`：同一失败连续两次 → 停下写「文件:行号 → 做了什么 → 为何导致结果」，登记后才恢复写权限。
+- `retro_report`：连续多次调用没有新信息 → 写「假设 / 实际尝试 / 换掉的下一步」；重复假设会被拒。
+
+## 编程纪律（红线速查）
+
+| 红线 | 正确做法 |
+| --- | --- |
+| 先看看代码再说 | 先 `search_docs` + 技能检查，再动手 |
+| 项目归属靠猜 | 问人类一次，`bind_project` 记下 |
+| 发了留言不登记认领 | `claim_work` 才算数 |
+| 改本地就报「已更新」 | 显式部署 / 打包 / 刷缓存，回答链路三问（谁消费、去哪找、几道环节） |
+| 交付靠自述 | `verify_deliverable` + 真跑一次命令，贴输出与退出码 |
+| 同一坑撞两次 | 进 Trace Mode，先读消费端源码与日志 |
+| 长命令占前台 | `run_in_background` + `job_output` |
+| `sleep 30` 等服务 | 轮询 / 转后台 / 压到 5 秒内 |
+| 逐字读代码找报错 | `node --check`、`python -m py_compile`、`bash -n` |
+| 反复读同一个文件 | `grep` 定位；看 mtime 确认是否被改 |
+| 提问没有选项 | 1–3 个问题，每题 2–4 个选项，推荐项放第一 |
+| 打包只看 zip 大小 | `bundle_check` 比对目录清单 |
+
+## 行为门禁（0.5.0 起）
+
+| 门禁 | 拦截什么 |
+| --- | --- |
+| `progressBudget` | 连续多次调用没有新信息 → 要求先写「假设 + 换法」 |
+| `traceHypothesis` | 复盘假设与之前重复 → 打回，逼着换假设 |
+| `attemptBudget` | 同一文件反复打补丁、无验证反复重启 → 升级为「换机制」 |
+| `waitPolicy` | 前台长等、对同一 job 反复轮询 |
+| `windowStatePolicy` | 改了界面 / 窗口状态却没说明 |
+| `evidenceObserver` | 三类证据自动观测，替代纯自述 |
+| `contractFirst` | 先探明表结构再写 SQL，列名对不上打回 |
+| `deliverableContract` | 声明交付却少于 `minFiles` 个文件 |
+| `numberLedger` | 文档数字与账本不一致 |
+| `grillGate` | 没写 `SCOPE.md`（目标 / 边界 / 验收 / 决策）就写产品代码 |
+| `scriptRationGuard` | 只差常量的复制脚本（相似度 ≥0.85）、同会话第 3 个脚本 |
+
+`behaviourGuards: false` 一次关掉上表；单项也有开关。断路器：同一失败连续 2 次跳闸，写 `trace_report` 解锁。
+
+### 0.7.0 的两个新门禁
+
+**grill**：动手前必须先把本轮「目标 / 明确不做 / 验收标准 / 决策记录」写进项目文档的 `SCOPE.md`；开工提问限 1–3 个、每个带推荐选项。改设计要标 `[需重新确认]`。
+
+**脚本配给**：两个脚本相似度 ≥0.85 且只差常量 → 拒绝；同会话第 3 个脚本 → 拒绝；确实不能参数合并时在文件里写 `# no-param-merge: <理由>`。
 
 ## 常见坑
 
 | 现象 | 原因 / 做法 |
 | --- | --- |
-| 改了代码像没改 | 插件有两半：Client 半（`lib/client.js`）刷新页面即生效；Host 半（`lib/index.js` 及门禁模块）**只在 DSH 启动时加载**。改 Host 半要递增 `lib/build-info.js` 的 `HOST_BUILD` 并重启，再用 `project_docs → status` 看 `build_match` |
-| 发版报 `src refspec ... does not match any` | 历史 tag 全靠手工建，脚本原先只查远端。现流程自己创建本地注记 tag（`create-tag` 步骤） |
-| 中文文件被写坏 | 含中文的 `.md/.js/.mjs` 别用 PowerShell `Get-Content`/`Set-Content`（写 BOM、按 ANSI 转码）；用编辑工具、Node，或 `[IO.File]::WriteAllText` + `UTF8Encoding($false)` |
-| 检测不到新版本 | Node 只信自己打包的根证书，装过审计代理的机器上 `fetch` 必败；`/api/version` 会自动回退系统 `curl --ssl-no-revoke`，结果里 `via` 字段说明来源 |
+| 改了代码没效果 | Host 半只在进程启动时加载：`project_docs status` 对标构建号与 pid，必要时重启 |
+| 客户端半没刷新 | 插件不改 `apps/web`，刷新即重读；client-plugin HMR 只在你同时跑 `pnpm run dev:web` 时免刷新 |
+| 文档写入被拒 | 缺 `base_hash`（CAS）或他人正持有认领 |
+| 想改旧条目 | `create_resource` 只用于不存在条目；已存在一律 `record_change` |
+| 阶段做完 `gate` 不过 | 忘了 `audit`；或别人之后改过值，你的核对已失效 |
+| 监听串台 | 多个会话跑同一脚本，先看清端口归属再动 |
+| `EPERM` | Windows 沙箱下 Node 用默认 `stdio:'pipe'` 抓另一个程序输出会 EPERM（命名管道被禁）：改用 `stdio:'inherit'` 或直接调 PowerShell 原生管道 |
+| 前台命令被中断后 `exit code: 1` | Windows 未触发信号时被杀进程记成 1，按「被中断」而非「命令失败」解读 |
+| 端口 / 隧道 / 配额对不上 | 先 `kb view`，再回看项目文档；两者不一致报人类裁定 |
+| 徽标 / 链接不显示 | 徽标服务在公网可见；私有库或内网镜像可能拉不到 Shields |
 
-## 自检与开发
+## 自检与发布
 
 ```bash
-npm test                  # 45 个测试文件 / 726 项
-npm run privacy           # 隐私扫描（15 类，0 命中才能提交）
-npm run check             # privacy + test
-node scripts/verify-integrity.mjs snapshot      # 批量改动前的快照
-node scripts/kb-scan.mjs                        # 跨项目一致性体检
-npm run release                                 # 发布，默认 dry-run
+npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
+npm test           # 45 个测试文件 / 726 项
+npm run smoke      # kb / 挂载 / 会话冒烟
+npm run snapshot   # 记录完整性基线
+npm run verify     # 与基线比对，抓批量编辑损坏
+npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别手打）
 ```
 
-发布：`npm run release -- --yes` 依次推 main → 建 tag → 推 tag → 建 Release → 回读核对，任一步失败即停。令牌不接命令行参数，读 `GITHUB_TOKEN` 或 `<DSH_HOME>/secrets/github.token`；curl 一律 `--fail-with-body` 并要求响应含 `id` / `html_url`——只看退出码会把 HTTP 500 读成成功。
+改源码后：`npm run check`（privacy + test）全绿再提交。发布时同步 `package.json` 版本与 `lib/build-info.js` 的 `HOST_BUILD`，body 用 shell 写文件避免被门禁打回。
 
-## 主要配置
+## 配置
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `storeDir` | 空 | 文档库根目录；留空回退 `<DSH_HOME>/project-docs` |
-| `disciplineGuard` / `disciplinePrompt` | `true` | 首次工具调用拦一次 / 注入纪律段落 |
-| `claimGuard` | `true` | 他人认领期间拒绝写入 |
-| `projectBinding` | `true` | 首次写操作前确认项目归属 |
-| `docNeedGate` / `askGuard` / `estimateGate` | `true` | 问已有背景 / 提问无选项 / 计划档位不符 |
-| `longCommandGuard` / `timeoutGuard` / `sleepGuard` | `true` | 前台长命令 / 超时参数过大 / 前台长暂停 |
-| `repeatReadGuard` / `compilerFirstGuard` | `true` | 重复读 / 报错后逐字读代码（各 5 次预算） |
-| `proofGate` / `circuitBreaker` | `true` | 无证据宣称完成 / 同种失败 2 次跳闸 |
-| `conclusionFirst` | `true` | 门禁回执记账 ≤5 条，下一轮回复最前面一行带出 |
-| `behaviourGuards` | `true` | 行为门禁总开关（十一项） |
-| `grillGate` / `scriptRationGuard` | `true` | 0.7.0 两条新门禁 |
-| `subagentTeam` | `true` | 子 agent 预算提示（上限 4；只提醒，不创建/销毁） |
-| `modelFingerprint` | `true` | 系统提示尾部标出当前模型指纹 |
-
-其余字段见 `lib/index.js` 的配置 schema。
+| `storeDir` | 空（回退 `<DSH_HOME>/project-docs`） | 文档库根目录 |
+| `disciplinePrompt` | `true` | 是否注入纪律段落 |
+| `disciplineGuard` | `true` | 新 Agent 首次工具调用拦截一次 |
+| `disciplineGuardMode` | `early` | `write` 则只拦首次 `write`/`edit` |
+| `claimGuard` | `true` | 他人认领期间拒绝本会话写入 |
+| `supervisor` | `true` | 每 Agent 动态提示上下文 |
+| `supervisorReviewMinutes` | `25` | 多久没碰文档提醒复查 |
+| `supervisorCurationMinutes` | `120` | 多久提醒整理过时文档 |
+| `supervisorCollabMinutes` | `20` | 同项目多认领时提醒同步 |
+| `requireDocsBeforeWrite` | `true` | 没读文档不许写 |
+| `docNeedGate` | `true` | 未读文档却问背景 / 断言事实时 steer |
+| `timeoutGuard` | `true` | 拒绝超阈值超时参数一次 |
+| `timeoutWarnAboveSeconds` | `120` | 超时阈值 |
+| `sleepGuard` | `true` | 拒绝前台长暂停命令 |
+| `askGuard` | `true` | 要求提问带选项 |
+| `estimateGate` | `true` | 按时长档位检查计划 |
+| `linkGuard` | `true` | 改部署源时提示链路三问 |
+| `circuitBreaker` | `true` | 同种失败 2 次跳闸 |
+| `proofGate` | `true` | 无证据不许说「已完成」 |
+| `breakerDebug` | `false` | 把拦截详情写入 trace 文件 |
+| `subagentTeam` | `true` | 子 agent 预算提示；`{ enabled, limit }` 调整（limit 默认 4，夹 1–32） |
+| `projectBinding` | `true` | 首次写操作前强制确认项目归属 |
+| `longCommandGuard` | `true` | 超过 30 秒的前台命令打回一次，要求 `run_in_background` 或 `timeoutMs: 30000` |
+| `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组） |
+| `repeatReadGuard` | `true` | 同一文件没变又被重读时打回 |
+| `repeatReadBlocks` | `5` | 重复读取拦截预算 |
+| `compilerFirstGuard` | `true` | 报错后拦「逐字读代码」与「同文件反复重读」，各 5 次 |
+| `compilerFirstBlocks` | `5` | 两类拦截各自预算 |
+| `behaviourGuards` | `true` | 行为门禁总开关；`false` 一次关掉上表（0.7.0 起含 grill / 脚本配给） |
+| `progressBudget` | `true` | 无进展检测 |
+| `traceHypothesis` | `true` | 复盘去重 |
+| `attemptBudget` | `true` | 重启 / 打补丁预算 |
+| `waitPolicy` | `true` | 等待纪律 |
+| `windowStatePolicy` | `true` | 界面 / 窗口状态变更说明 |
+| `evidenceObserver` | `true` | 自动观察三类证据 |
+| `contractFirst` | `true` | schema 契约 |
+| `deliverableContract` | `true` | 交付物完整性 |
+| `deliverableMinFiles` | `5` | 交付物最少文件数 |
+| `numberLedger` | `true` | 数字账本 |
+| `grillGate` | `true` | 0.7.0：先写 `SCOPE.md` 再写产品代码 |
+| `scriptRationGuard` | `true` | 0.7.0：复制脚本与第 3 个脚本拦截 |
 
 ## 目录
 
 ```
-lib/index.js             Host 半：路由、工具注册、门禁（最大一块）
-lib/store.js             文档库存储（纯 Node）
-lib/kb.js                统一信息库
-lib/client.js            侧边栏面板（浏览器半）
-lib/behaviour-guards.js  十一项行为门禁的聚合层
-lib/grill.js             0.7.0 对齐门禁
-lib/script-ration.js     0.7.0 脚本配给
-scripts/                 自检与发布
-test/                    45 个测试文件
-docs/                    详细纪律与实现记录
+package.json           入口 main 指向 lib/index.js
+cordis.patch.yml       插件清单（bundle 声明、侧边栏 slot）
+lib/                   Host 半：路由、工具注册、门禁、存储、kb、面板
+  store.js             文档库存储层（纯 Node，无 Cordis 依赖）
+  kb.js                统一信息库（版本控制 / 留痕 / 门禁 / 锁）
+  client.js            侧边栏面板（浏览器半）
+  self-update.js       版本检查与 fast-forward 拉取
+  session-bus.js       跨会话消息选择规则
+  handoff-brief.js     接手摘要
+  doc-need.js          「没读文档就问 / 断言」识别
+  estimate-policy.js   按规模决定计划
+  sleep-policy.js      长暂停拒绝
+  ask-policy.js        提问形状检查
+  timeout-policy.js    超时判定
+  evidence-policy.js   交付证据三维度
+  evidence-observer.js 证据机器取证
+  link-policy.js       部署链路检测、失败指纹、只读命令判定
+  circuit-breaker.js   失败指纹与跳闸
+  skill-gate.js        验证次数上限 / 不许削弱测试 / 跨文件先给计划
+  workflow.js          开发工作流与计划门禁
+  bundle-integrity.js  打包完整性
+  claims-guard.js      认领归属判定
+  behaviour-guards.js  行为门禁（0.5.0+）
+  grill.js             对齐门禁（0.7.0）
+  script-ration.js     脚本配给（0.7.0）
+scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
+test/                  45 套测试，726 项
+docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 
-数据布局：`<storeDir>/projects/<id>/`（`project.json`、`docs/{project,collab,credential}/`、`board/`、`tools/`、`claims/`、`archive/`）与 `<storeDir>/kb/`（`RESOURCES.json`、`rev/`、`changes/`、`views/`）。
+实现细节与历史事故分析见 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)，完整纪律全文见 [docs/DISCIPLINE.md](docs/DISCIPLINE.md)。
 
 ## 许可
 
 [MIT](LICENSE)
-
-实现细节与历史事故分析见 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)。
