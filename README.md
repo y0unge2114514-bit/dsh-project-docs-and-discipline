@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-0.7.0-4D6BFE?style=flat-square)](docs/RELEASE-0.7.0.md)
+[![](https://img.shields.io/badge/version-0.8.0-4D6BFE?style=flat-square)](docs/RELEASE-0.8.0.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -72,11 +72,12 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **纪律门禁** | 写门禁、读文档门禁、证据门禁、断路器、等待与提问纪律，全部代码强制 |
 | **行为门禁（0.5.0+）** | 无进展检测、假设去重、重启预算、schema 契约、交付物完整性、数字账本、等待纪律 |
 | **对齐门禁（0.7.0）** | grill：没写成 `SCOPE.md` 不许写产品代码；脚本配给：不为每个常量复制一份脚本 |
+| **可恢复门禁（0.8.0）** | 每条拦截带规则 ID 与**单步恢复路径**（误拦 ≤1 步解锁）；按交付类型验收（deck 要渲染 + 同尺寸对照）；断路器按 Agent × 规则 × 目标分桶；认领风险分 soft / hard；用户确认持久化 |
 | **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、45 套回归测试 / 726 项 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、47 套回归测试 / 774 项 |
 
 ## 两个工具
 
@@ -106,8 +107,8 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `register_tool` | 登记可复用脚本 | 名字 / 摘要 / 命令 / 用法 / 标签 |
 | `claim_work` | 登记或续约认领 | `claim_id` + `progress` + `next_step` 更新进度 |
 | `release_claim` | 释放认领 | 收工必做 |
-| `verify_deliverable` | 登记交付证据 | 三维度：请求 / 文件 / 环境；可带机器取证 `checks` |
-| `trace_report` | 提交消费端真因分析 | 连续两次同种失败后用来解锁写权限 |
+| `verify_deliverable` | 登记交付证据 | 维度按 `deliverable_type` 决定（见[按交付类型验收](#按交付类型验收080)）；可带机器取证 `checks`、交接事实 `changed_paths / commands / exit_code / artifact_hashes` |
+| `trace_report` | 提交消费端真因分析 | 必须带 `trigger_id`（报错里给出的桶 ID）与可选的 `rule_id`；连续两次同种失败后用来解锁该桶 |
 | `retro_report` | 无进展复盘 | 假设 + 实际尝试 + 换掉的做法；重复假设会被拒 |
 | `bundle_check` | 比对源目录与打包产物 | 防止整块目录被漏进包 |
 
@@ -214,6 +215,36 @@ kb({ action: "record_change", key: "cache.media.disk",
 - `trace_report`：同一失败连续两次 → 停下写「文件:行号 → 做了什么 → 为何导致结果」，登记后才恢复写权限。
 - `retro_report`：连续多次调用没有新信息 → 写「假设 / 实际尝试 / 换掉的下一步」；重复假设会被拒。
 
+### 按交付类型验收（0.8.0）
+
+`verify_deliverable` 必填维度按 `deliverable_type` 决定，不再对所有交付物一律要求三维度：
+
+| `deliverable_type` | 必填维度 | 说明 |
+| --- | --- | --- |
+| `deck` / `pptx` | 请求 + 文件 + 环境 + **render** | 必须给出渲染产物（图片 / PDF / HTML 截图 + 尺寸），并写一句「同尺寸对照：W×H 与 W×H 一致」；缺则拒 |
+| 其他 / 省略 | 请求 + 文件 + 环境 | 0.7.0 原行为 |
+
+可同时提交交接事实：`changed_paths`、`commands`、`exit_code`、`artifact_hashes`（渲染产物哈希），插件会写入 `verification`，接手 Agent 只看交接记录即可复跑验证。
+
+### 规则 ID 与恢复路径（0.8.0）
+
+每条硬拦的报错都带规则 ID 与**可照做的恢复指令**（照做一步即可解锁）：
+
+| 规则 ID | 拦截场景 | 恢复 |
+| --- | --- | --- |
+| `G-RISK-CLAIM-OTHER` | 目标在他人活跃认领范围内 | `list_claims` 确认 → `post_message` 协商，或改写到自己的认领路径 |
+| `G-RISK-OUTSIDE-CLAIM` | 目标不在自己认领路径内 | `claim_work`（`claim_id` + `paths`）把该路径加入认领，或改写到已认领目录 |
+| `G-RISK-OVERWRITE` | 目标已存在（已有交付 / 旧稿） | 换新文件名或新修订号保留旧稿；确需替换先说明原因 |
+| `G-RISK-SHARED` | 共享关键文件（`PROJECT.md` / `COLLAB.md` / 既有 `docs/`）且未认领覆盖 | 让认领 `paths` 明确包含该文件，或改用 `append_doc` 追加 |
+| `G-RISK-NO-PATHS` | 自己的认领没填机读 `paths` | `claim_work`（`claim_id` + `paths`）补填后重试 |
+| `G-RISK-NEW-IN-CLAIM` | 已认领范围内新增独立交付物 | 放行（0.7.0 曾误拦） |
+| `G-RISK-NEW-UNCLAIMED` | 未认领范围新增文件 | 先 `claim_work` 或走用户确认复用 |
+| `G-RISK-COMMAND` | 无路径的写操作 / 命令 | 说明目标路径与影响，或先登记认领 |
+| `G-RISK-READ` | 只读工具 / 只读命令 | 放行 |
+| `G-CIRCUIT` | 同一 Agent × 规则 × 目标连续两次同种失败 | 把报错里的 `trigger_id` 原样带进 `trace_report`（写「文件:行号 → 做了什么 → 为何导致结果」） |
+
+用户确认会持久化：人类在对话里批准的范围写进 `<storeDir>/.confirmations.json`，之后同类写操作在 plan gate / claim guard 命中同一项目时直接复用（提示「已确认，范围复用」），不再重复询问；`hard` 拦截与「覆盖旧稿」不受确认放行。
+
 ## 编程纪律（红线速查）
 
 | 红线 | 正确做法 |
@@ -247,7 +278,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 | `grillGate` | 没写 `SCOPE.md`（目标 / 边界 / 验收 / 决策）就写产品代码 |
 | `scriptRationGuard` | 只差常量的复制脚本（相似度 ≥0.85）、同会话第 3 个脚本 |
 
-`behaviourGuards: false` 一次关掉上表；单项也有开关。断路器：同一失败连续 2 次跳闸，写 `trace_report` 解锁。
+`behaviourGuards: false` 一次关掉上表；单项也有开关。断路器（0.8.0 起）：同一 **Agent × 规则 × 目标** 连续 2 次同种失败跳闸，报错给出 `trigger_id` 与单步恢复，写 `trace_report`（带 `trigger_id`）只清该桶；别的文件 / 别的规则失败互不牵连。
 
 ### 0.7.0 的两个新门禁
 
@@ -274,7 +305,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 45 个测试文件 / 726 项
+npm test           # 47 个测试文件 / 774 项
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -328,6 +359,10 @@ npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别�
 | `numberLedger` | `true` | 数字账本 |
 | `grillGate` | `true` | 0.7.0：先写 `SCOPE.md` 再写产品代码 |
 | `scriptRationGuard` | `true` | 0.7.0：复制脚本与第 3 个脚本拦截 |
+| `riskGuard` | `true` | 0.8.0：认领风险分级——soft 放行、hard 带规则 ID 与恢复路径 |
+| `scopedBreaker` | `true` | 0.8.0：断路器按 Agent × 规则 × 目标分桶 |
+| `confirmationGate` | `true` | 0.8.0：用户确认持久化（`.confirmations.json`）与范围复用 |
+| `typedEvidence` | `true` | 0.8.0：按 `deliverable_type` 验收（deck/pptx 要求 render） |
 
 ## 目录
 
@@ -349,7 +384,9 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   evidence-policy.js   交付证据三维度
   evidence-observer.js 证据机器取证
   link-policy.js       部署链路检测、失败指纹、只读命令判定
-  circuit-breaker.js   失败指纹与跳闸
+  circuit-breaker.js   失败指纹与跳闸（0.8.0 起按桶）
+  risk-policy.js       0.8.0：认领路径归一与风险分级（规则 ID + 恢复路径）
+  confirmations.js     0.8.0：用户确认持久化（范围复用）
   skill-gate.js        验证次数上限 / 不许削弱测试 / 跨文件先给计划
   workflow.js          开发工作流与计划门禁
   bundle-integrity.js  打包完整性
@@ -358,7 +395,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  45 套测试，726 项
+test/                  47 套测试 / 774 项（npm test 内），另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

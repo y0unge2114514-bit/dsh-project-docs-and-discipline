@@ -328,6 +328,20 @@
 
 正确的替代永远优先：一个脚本、数量做参数（`gen(n)` / `--count n`），或者一个配置数组循环所有取值。
 
+### 0.20 误拦要能一步恢复（可恢复门禁，0.8.0）
+
+0.7.0 的门禁擅长「检查有没有走流程」，不擅长「判断这个流程是否在防止眼前的错误」：一次文档查找失败能把整项任务锁进 Trace Mode，用户回「继续」仍被要求补范围记录，PPT 交付物被要求 HTTP 状态行。0.8.0 不加新门禁，只改三件事：**什么时候该拦、拦了怎么恢复、交付拿什么证据算数**。
+
+1. **风险分级**（`lib/risk-policy.js`，开关 `riskGuard`）：只看路径 / 操作 / 认领范围，**不看模型名**。`hard` = 写他人活跃认领范围、覆盖已有交付物、删改 `PROJECT.md`/`COLLAB.md`/`docs/` 既有版本、跨出自己认领目录；`soft` = 自己认领目录内**新增**独立交付物；`read` = 读 / 搜 / 只读命令，永远放行。拒绝时带规则 ID（`G-RISK-CLAIM-OTHER`、`G-RISK-OUTSIDE-CLAIM`、`G-RISK-OVERWRITE`、`G-RISK-SHARED` 等）与恢复步骤。
+2. **认领可机读**（`lib/claim-policy.js`）：`claim_work` 可填 `paths: string[]`；未填时从 `scope` 文本提取路径兜底，`list_claims` 标注「scope 不可机读」并提示补填。
+3. **断路器按「Agent × 规则 × 目标」分桶**（`lib/circuit-breaker.js`，开关 `scopedBreaker`）：`TRIP_THRESHOLD = 2` 不变，但只锁触发失败的那个目标；只读诊断命令永不被断路拦截；`curl`/`wget` 仅在无写方法（`-X POST/PUT/PATCH/DELETE`、`-d`、`--data`、`-F`）且无 `-o` 时判只读；参数校验失败记 `soft` 不计数。报错给出 `rule_id: "G-CIRCUIT"` 与 `trigger_id`，按 `trace_report` **单步解锁**（校验 `trigger_id` / 规则 ID 与当前桶一致，只清该桶）。
+4. **用户确认持久化**（`lib/confirmations.js`，开关 `confirmationGate`）：用户显式确认（继续 / 按这个做 / 可以 / 确认）且上一轮有方案摘要时落盘 `.confirmations.json`（项目 + 范围哈希），24 小时内同范围复用；`plan gate` / `claim guard` 读取它，不再要求补范围记录；`hard` 拦截不因确认而放行。
+5. **按交付类型验收**（`lib/evidence-policy.js` + `lib/evidence-observer.js`，开关 `typedEvidence`）：`deliverable_type=deck/pptx` 必须含 `render` 维度（渲染产物存在 + 尺寸 + 「同尺寸对照：W×H 与 W×H 一致」）；`deploy` 保留 HTTP 状态行 / 线上 md5 / 本地-远端对照；其他类型维持请求 + 文件 + 环境。`verification` 自动追加 `changed_paths` / `commands` / `exit_code` / `artifact_hashes`；`trace_report` 必须带 `trigger_id`（或规则 ID + 源码行），只写「文件:行号」不再通过。
+6. **链路提醒收紧**（`lib/link-policy.js`）：写文档正文提到 `scp`/`ssh` 不再触发；`scp|rsync|ssh` 只在 shell 命令确含动词时命中；无中间层不输出整段提醒。
+7. **升级**：Host 半只在 DSH 进程启动时加载 → 必须重启 DSH；`project_docs → status` 显示 `host_build: 20261217-1` 才算新 Host 生效。四个开关可逐项关回 0.7.0 行为。
+
+判据：「这条门禁要求的动作，模型用什么工具能做到？」「误拦后按报错执行，能不能在 1 步内解锁？」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -355,3 +369,4 @@
 | 2026-12-08 | v3.0 | 新增 §0.16 结论优先：门禁回执改为记账、下一轮回复最前面一行带出（`lib/conclusion-first.js`），五处 `steer` 换成 `noteGate`；数字账本从助手文本侧移到 `write_doc`/`append_doc` 侧（`guardDocumentNumbers`）；`HOST_BUILD` 升到 `20261211-1` | 用户反馈：门禁在结论之后才要求补审查/证据，人看到的常常是一轮「没通过」的回执而不是结论，要看结论得往上翻很久（m09691） |
 | 2026-12-09 | v3.1 | 新增 §0.17 空转必须能解锁：`project_docs_write` 增加第 12 个 action `retro_report`（三段式 attempts / hypothesis / next_approach，缺段点名、换汤不换药被拒、三次后交回人类），并加进项目归属门禁豁免；推进判据改为「读白名单外一律算推进」、测试失败输出记中性；修 0.5.1 的 P0 回归（`behaviourStates` 声明在门禁块内 → `write_doc`/`append_doc` 必抛 `behaviourStateOf is not defined`）；`HOST_BUILD` 升到 `20261212-1` | 另一台设备实测死锁：被判无进展后唯一出口 `acceptRetro` 没有任何工具入口，要求交复盘却无处可交；同一 agent 所有改动都在 `run_code` 内，progress 恒为 0 必然触发（m09946） |
 | 2026-12-12 | v3.2 | 新增 §0.18 grill 门禁（`lib/grill.js`：写产品代码前必须先落 `SCOPE.md`；1–3 个带推荐选项的问题＝目标 / 明确不做 / 验收；写文档本身与子 agent 豁免，否则自锁）与 §0.19 脚本配给（`lib/script-ration.js`：只差常量的复制脚本相似度 ≥0.85、同会话第 3 个脚本被拦；`no-param-merge: <理由>` 可声明例外；`lib/src/test` 内的 js/ts 不算一次性脚本）；两条由 `lib/behaviour-guards.js` 聚合，开关 `grillGate` / `scriptRationGuard`（`behaviourGuards:false` 一并关）；`HOST_BUILD` 升到 `20261214-1` | 用户要求「借鉴 grill-with-docs，用提问限制 agent、防幻觉自行扩工作量」，并新增纪律「不得编写过量脚本」（事故原型：只为改图片生成数量就写 gen-100 / gen-200 两份）（m11786，本轮在 grill 里已放行） |
+| 2026-12-17 | v3.3 | 新增 §0.20 可恢复门禁（0.8.0）：风险分级 `lib/risk-policy.js`（hard/soft/read，规则 ID，只看路径/操作/认领）；认领可机读 `paths`；断路器按「Agent×规则×目标」分桶 + `trigger_id` 单步解锁 + curl/wget 只读判定 + 参数校验失败 soft；用户确认持久化 `lib/confirmations.js`；按 `deliverable_type` 验收 `lib/evidence-policy.js`（deck 要 render + 同尺寸对照，`trace_report` 要 trigger_id）；链路提醒收紧；`HOST_BUILD` 升到 `20261217-1`；版本 0.8.0；`npm test` 补挂 grill / script-ration / evidence-policy 三套件（47 套 / 774 项） | 用户试用反馈（m12398）：门禁擅长检查「有没有走流程」、不擅长判断「流程是否在防止眼前的错误」，误拦后没有恢复路径（一次文档查找失败锁整项任务、用户回「继续」仍被拦、PPT 交付物被要 HTTP 状态行）；同时 0.7.0 的 `trace_report` 只要文本里有「文件:行号」就能解锁，证据验收对非部署交付物失真 |

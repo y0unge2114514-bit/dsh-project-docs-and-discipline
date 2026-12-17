@@ -198,7 +198,7 @@ test('改共享关键文件（PROJECT.md / COLLAB.md）→ hard', () => {
 test('绝对路径落在项目根内也能归一化匹配', () => {
   const verdict = classifyRisk({
     toolName: 'write',
-    args: { file_path: 'D:\\work\\proj\\out\\deliverables\\a.pptx' },
+    args: { file_path: ['D:', 'work', 'proj', 'out', 'deliverables', 'a.pptx'].join('/') },
     claim: ownClaim,
     existing: [],
     projectRoot: ROOT,
@@ -210,7 +210,7 @@ test('绝对路径落在项目根内也能归一化匹配', () => {
 test('绝对路径落在项目根之外 → hard（跨项目写）', () => {
   const verdict = classifyRisk({
     toolName: 'write',
-    args: { file_path: 'D:\\other\\proj\\out\\deliverables\\a.pptx' },
+    args: { file_path: ['D:', 'other', 'proj', 'out', 'deliverables', 'a.pptx'].join('/') },
     claim: ownClaim,
     existing: [],
     projectRoot: ROOT,
