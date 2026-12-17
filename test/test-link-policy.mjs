@@ -11,8 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import {
+  classifyWrite,
   failureFingerprint,
   isReadOnlyCommand,
+  linkDecision,
+  linkWarning,
   readOnlyCommandReason,
   threeQuestions,
 } from '../lib/link-policy.js'
@@ -196,6 +199,43 @@ test('threeQuestions: 列出部署链路三问', () => {
 test('threeQuestions: 缺少中间层时要求自查', () => {
   const text = threeQuestions({})
   assert.ok(text.includes('自己判断'))
+})
+
+/* ------------------------------------------- 链路提醒收紧（0.8.0 误报修复） */
+
+test('classifyWrite: 写文档正文含 scp 字样不触发部署链路提醒', () => {
+  const c = classifyWrite({
+    toolName: 'write',
+    args: { path: 'docs/guide.md', content: '用 scp a.host:f . 传到服务器，再解压到 dist/ 目录' },
+  })
+  assert.equal(c.isWrite, true)
+  assert.equal(c.isDeploySource, false, `正文里的 scp 不该被当成部署动作：${c.hops.join('、')}`)
+  assert.equal(linkDecision(c).warn, false)
+})
+
+test('classifyWrite: 写入真实部署目录仍然触发', () => {
+  const c = classifyWrite({ toolName: 'write', args: { path: 'dist/app.js', content: 'console.log(1)' } })
+  assert.equal(c.isDeploySource, true)
+  assert.equal(linkDecision(c).warn, true)
+})
+
+test('classifyWrite: 真实 scp 命令触发', () => {
+  const c = classifyWrite({ toolName: 'pwsh', args: { command: 'scp -r dist/ user@host:/var/www/app/' } })
+  assert.equal(c.isDeploySource, true)
+  assert.ok(c.hops.includes('远程复制命令（scp/rsync/ssh）'), `应命中远程复制：${c.hops.join('、')}`)
+  assert.equal(linkDecision(c).warn, true)
+})
+
+test('classifyWrite: 只读检查命令不触发', () => {
+  const c = classifyWrite({ toolName: 'pwsh', args: { command: 'node --check lib/index.js' } })
+  assert.equal(c.isDeploySource, false)
+  assert.equal(linkDecision(c).warn, false)
+})
+
+test('linkWarning: 无中间层时不输出整段提醒', () => {
+  assert.equal(linkWarning({ target: 'lib/x.js', hops: [], consumer: '' }), '')
+  const withHop = linkWarning({ target: 'dist/app.js', hops: ['构建产物目录 dist/'], consumer: '' })
+  assert.ok(withHop.includes('部署链路提醒'))
 })
 
 /* -------------------------------------------------------------- 汇总 */
