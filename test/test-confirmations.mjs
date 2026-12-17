@@ -187,6 +187,8 @@ await test('claim guard 只在 prompt 分支复用确认；block/hard 仍硬拦'
   assert.ok(claimBlock.includes("if (verdict === 'block') return blockMessage(projectId, claims)"), '他人认领拦截必须保留')
 })
 
+await fsp.rm(root, { recursive: true, force: true })
+
 console.log('')
 if (failed > 0) {
   console.log(`${passed} passed, ${failed} failed`)

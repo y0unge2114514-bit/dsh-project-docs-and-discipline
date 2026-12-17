@@ -1072,6 +1072,83 @@ await test('后台任务结束后，回执进系统提示且只报一次', async
   }
 })
 
+await test('按交付类型验收：deck 缺渲染证据被拒，并点名「渲染」', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-typed-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-typed' } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    const evidence = 'dist/deck.pdf 2.4 MB\n-rw-r--r-- 1 u u 2400000 deck.pdf\n同尺寸对照：1280×720 与 1280×720 一致'
+    await assert.rejects(
+      () => writeTool.execute({ action: 'verify_deliverable', project: 'p-typed', evidence, deliverable_type: 'deck' }),
+      /渲染/,
+      'deck 缺渲染产物时应当被拒并点名「渲染」',
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('按交付类型验收：deck 给齐渲染 + 同尺寸对照才通过，并记录交接事实', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-typed2-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-typed' } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    const evidence = [
+      'dist/deck.pdf 2.4 MB',
+      '-rw-r--r-- 1 u u 2400000 deck.pdf',
+      '渲染产物 dist/deck.png 1280×720 256 KB',
+      '同尺寸对照：渲染图 1280×720 与源稿 1280×720 一致',
+    ].join('\n')
+    const result = await writeTool.execute({
+      action: 'verify_deliverable',
+      project: 'p-typed2',
+      summary: 'deck 渲染与同尺寸对照验收通过',
+      evidence,
+      deliverable_type: 'deck',
+      changed_paths: ['lib/evidence-policy.js'],
+      commands: ['node test/test-evidence-policy.mjs'],
+      exit_code: 0,
+    })
+    const record = result.verification
+    assert.equal(record.deliverable_type, 'deck', '记录里应带 deliverable_type')
+    assert.deepEqual(record.changed_paths, ['lib/evidence-policy.js'])
+    assert.deepEqual(record.commands, ['node test/test-evidence-policy.mjs'])
+    assert.equal(record.exit_code, 0)
+    assert.ok(record.dimensions.includes('render'), `dimensions 应含 render：${JSON.stringify(record.dimensions)}`)
+    assert.ok(record.dimensions.includes('file'), `dimensions 应含 file：${JSON.stringify(record.dimensions)}`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('trace_report 无 trigger_id 被拒（需与断路器桶一致）', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-trace-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-trace' } })
+    plugin.apply(ctx, { storeDir: dir })
+    const writeTool = registered.get('project_docs_write')
+    const evidence = 'lib/app.js:42 → 读取了旧配置 → 导致缓存按 40G 计算。'
+    await assert.rejects(
+      () => writeTool.execute({ action: 'trace_report', project: 'p-trace', evidence }),
+      /trigger_id/,
+      'trace_report 没有 trigger_id 应当被拒',
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const failure of failures) {

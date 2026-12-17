@@ -165,5 +165,65 @@ await test('缺失说明教怎么填 checks，并允许如实报告失败', () =
   assert.match(message, /未实测/)
 })
 
+await test('render 维度可声明：file check 指定 dimension:render 即算渲染产物', async () => {
+  const deps = {
+    statFile: async () => ({ size: 4096, mtimeMs: 1 }),
+    hashFile: async () => 'renderhash',
+  }
+  const { checks, errors } = normalizeChecks([{ kind: 'file', path: 'dist/deck.png', dimension: 'render' }])
+  assert.deepEqual(errors, [])
+  assert.equal(checks[0].dimension, 'render')
+  const observations = await observeAll(checks, deps)
+  const verdict = judgeDimensions({ dimensions: ['render'], observations })
+  assert.equal(verdict.satisfied, true)
+  assert.equal(verdict.perDimension.render.passed, 1)
+})
+
+await test('collectArtifactFacts：收集 md5 与退出码（全过 0，有失败 1）', async () => {
+  const { collectArtifactFacts } = await import('../lib/evidence-observer.js')
+  const deps = {
+    statFile: async () => ({ size: 10, mtimeMs: 1 }),
+    hashFile: async () => 'abc123',
+    request: async () => ({ status: 200, headers: {}, bytes: 10 }),
+  }
+  const good = await observeAll([fileSpec, sameSpec, httpSpec], deps)
+  const facts = collectArtifactFacts(good)
+  assert.equal(facts.exit_code, 0)
+  assert.equal(facts.artifact_hashes['dist/app.js'], 'abc123')
+  assert.equal(facts.artifact_hashes['remote/app.js'], 'abc123')
+
+  const bad = await observeAll([fileSpec], { statFile: async () => null, hashFile: async () => '' })
+  assert.equal(collectArtifactFacts(bad).exit_code, 1)
+})
+
+await test('auditEvidence 带出 artifact_hashes 与 exit_code', async () => {
+  const { auditEvidence } = await import('../lib/behaviour-guards.js')
+  const deps = {
+    statFile: async () => ({ size: 4096, mtimeMs: 1 }),
+    hashFile: async () => 'hash-render',
+  }
+  const audit = await auditEvidence({
+    checks: [
+      { kind: 'file', path: 'dist/deck.png', dimension: 'render' },
+      { kind: 'file', path: 'dist/deck.pdf', dimension: 'file' },
+    ],
+    deps,
+    dimensionText: ['file', 'render'],
+  })
+  assert.equal(audit.message, '')
+  assert.equal(audit.exit_code, 0)
+  assert.equal(audit.artifact_hashes['dist/deck.png'], 'hash-render')
+  assert.equal(audit.artifact_hashes['dist/deck.pdf'], 'hash-render')
+
+  const failing = await auditEvidence({
+    checks: [{ kind: 'file', path: 'dist/missing.png', dimension: 'render' }],
+    deps: { statFile: async () => null, hashFile: async () => '' },
+    dimensionText: ['render'],
+  })
+  assert.notEqual(failing.message, '')
+  assert.equal(failing.exit_code, 1)
+  assert.deepEqual(failing.artifact_hashes, {})
+})
+
 console.log(`\nevidence-observer: ${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)
