@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-0.8.0-4D6BFE?style=flat-square)](docs/RELEASE-0.8.0.md)
+[![](https://img.shields.io/badge/version-0.8.1-4D6BFE?style=flat-square)](docs/RELEASE-0.8.1.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -77,7 +77,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、47 套回归测试 / 774 项 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、53 套回归测试 / 848 项 |
 
 ## 两个工具
 
@@ -305,7 +305,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 47 个测试文件 / 774 项
+npm test           # 53 个测试文件 / 848 项
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -395,7 +395,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  47 套测试 / 774 项（npm test 内），另 5 个专项脚本
+test/                  53 套测试 / 848 项（npm test 内），另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

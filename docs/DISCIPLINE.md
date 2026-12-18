@@ -342,6 +342,18 @@
 
 判据：「这条门禁要求的动作，模型用什么工具能做到？」「误拦后按报错执行，能不能在 1 步内解锁？」
 
+### 0.21 误拦之后：解锁动作置顶、补法可照抄（0.8.1）
+
+0.8.1 不加新门禁，只把「被拦以后怎么办」做成人不用猜的样子：
+
+1. **`【nextAction】` 置顶**：断路器 `traceModeMessage` / `traceModeReminder`、认领拦截 `blockMessage` / `promptMessage` 首行固定为加粗 `**【nextAction】…**`，写清第一步动作、工具与参数（`NEXT_ACTION_TAG` 导出）。
+2. **断路器只认项目消费端源码**：`gateSourceFileOf` / `GATE_SOURCE_FILES` 命中门禁插件自身文件（`lib/index.js`、`lib/circuit-breaker.js`、各 policy 模块、`test/`）或 `.dsh-docs` 安装路径时，`traceEvidence` 不计为消费端证据；读门禁源码只触发一次性警告（`gateSourceWarning`，每会话一次、走 `noteGate`），不拦工具；规则级申诉仍可写「门禁误判 / 规则命中 / hasRedirection / readOnlyCommandReason」。
+3. **证据缺项给补法**：`evidenceFixTemplate` 为 `request` / `file` / `env` / `render` / `same-size` 各给「跑什么命令、贴什么原始输出」；`missingEvidenceMessage` 逐项补法 + 可复制 `verify_deliverable` 调用；`verifyFailureMessage` 统一 `verify_deliverable` 与回合 proof gate 的拒绝文案。
+4. **认领自判**：`claimDecision({..., self: true})` 直接 `allow`，不再对认领者本人误报「还没有任何活跃认领」；`selfClaimMessage` 引导用 `list_claims` 确认自己的 `claim_id`、用 `claim_work` 带 `claim_id` 更新进度；`claimExampleCall` 与 `traceExampleCall` 给出可直接复制的调用。
+5. **升级**：Host 半只在 DSH 进程启动时加载 → 必须重启 DSH；`project_docs → status` 显示 `host-build 20261218-1` 才算生效；无新增开关。
+
+判据：「Agent 被拦后照着报错做，能不能不翻长文案、不猜格式，一步把门禁解锁？」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -369,4 +381,5 @@
 | 2026-12-08 | v3.0 | 新增 §0.16 结论优先：门禁回执改为记账、下一轮回复最前面一行带出（`lib/conclusion-first.js`），五处 `steer` 换成 `noteGate`；数字账本从助手文本侧移到 `write_doc`/`append_doc` 侧（`guardDocumentNumbers`）；`HOST_BUILD` 升到 `20261211-1` | 用户反馈：门禁在结论之后才要求补审查/证据，人看到的常常是一轮「没通过」的回执而不是结论，要看结论得往上翻很久（m09691） |
 | 2026-12-09 | v3.1 | 新增 §0.17 空转必须能解锁：`project_docs_write` 增加第 12 个 action `retro_report`（三段式 attempts / hypothesis / next_approach，缺段点名、换汤不换药被拒、三次后交回人类），并加进项目归属门禁豁免；推进判据改为「读白名单外一律算推进」、测试失败输出记中性；修 0.5.1 的 P0 回归（`behaviourStates` 声明在门禁块内 → `write_doc`/`append_doc` 必抛 `behaviourStateOf is not defined`）；`HOST_BUILD` 升到 `20261212-1` | 另一台设备实测死锁：被判无进展后唯一出口 `acceptRetro` 没有任何工具入口，要求交复盘却无处可交；同一 agent 所有改动都在 `run_code` 内，progress 恒为 0 必然触发（m09946） |
 | 2026-12-12 | v3.2 | 新增 §0.18 grill 门禁（`lib/grill.js`：写产品代码前必须先落 `SCOPE.md`；1–3 个带推荐选项的问题＝目标 / 明确不做 / 验收；写文档本身与子 agent 豁免，否则自锁）与 §0.19 脚本配给（`lib/script-ration.js`：只差常量的复制脚本相似度 ≥0.85、同会话第 3 个脚本被拦；`no-param-merge: <理由>` 可声明例外；`lib/src/test` 内的 js/ts 不算一次性脚本）；两条由 `lib/behaviour-guards.js` 聚合，开关 `grillGate` / `scriptRationGuard`（`behaviourGuards:false` 一并关）；`HOST_BUILD` 升到 `20261214-1` | 用户要求「借鉴 grill-with-docs，用提问限制 agent、防幻觉自行扩工作量」，并新增纪律「不得编写过量脚本」（事故原型：只为改图片生成数量就写 gen-100 / gen-200 两份）（m11786，本轮在 grill 里已放行） |
+| 2026-12-18 | v3.4 | 新增 §0.21 误拦之后（0.8.1）：门禁消息首行 `【nextAction】` 置顶；断路器只认项目消费端源码（读门禁插件源码不计证据 + 一次性警告）；`verify_deliverable` 缺项逐条补法模板 + 可复制调用（`verifyFailureMessage`）；认领自判 `self` 不再误报「还没有任何活跃认领」；`traceExampleCall` / `claimExampleCall` 给出可复制调用；修 `test-version-routes` 固定 200ms 等待的时序抖动；`HOST_BUILD` 升到 `20261218-1`；版本 0.8.1；`npm test` 补挂 5 套漏登记套件（53 套 / 848 项） | 0.8.0 上线后实测：解锁动作埋在长文案末尾、缺证据只说维度不说怎么补、读门禁插件源码被当成消费端 trace；用户要求把「被拦之后怎么恢复」做到不用猜 |
 | 2026-12-17 | v3.3 | 新增 §0.20 可恢复门禁（0.8.0）：风险分级 `lib/risk-policy.js`（hard/soft/read，规则 ID，只看路径/操作/认领）；认领可机读 `paths`；断路器按「Agent×规则×目标」分桶 + `trigger_id` 单步解锁 + curl/wget 只读判定 + 参数校验失败 soft；用户确认持久化 `lib/confirmations.js`；按 `deliverable_type` 验收 `lib/evidence-policy.js`（deck 要 render + 同尺寸对照，`trace_report` 要 trigger_id）；链路提醒收紧；`HOST_BUILD` 升到 `20261217-1`；版本 0.8.0；`npm test` 补挂 grill / script-ration / evidence-policy 三套件（47 套 / 774 项） | 用户试用反馈（m12398）：门禁擅长检查「有没有走流程」、不擅长判断「流程是否在防止眼前的错误」，误拦后没有恢复路径（一次文档查找失败锁整项任务、用户回「继续」仍被拦、PPT 交付物被要 HTTP 状态行）；同时 0.7.0 的 `trace_report` 只要文本里有「文件:行号」就能解锁，证据验收对非部署交付物失真 |

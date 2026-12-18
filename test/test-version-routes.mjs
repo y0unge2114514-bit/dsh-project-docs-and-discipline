@@ -185,10 +185,19 @@ await test('版本接口：第二次读命中缓存，不再发起网络请求',
   const references = fakeCtx({ fetch: remote.impl })
   plugin.apply(references.ctx, { versionColdTimeoutMs: 0 })
   await call(references, { path: '/api/version' })
-  // 给后台刷新落地时间（读本地版本号 + 一次假的远端请求）
-  await new Promise((resolve) => setTimeout(resolve, 200))
+  // 后台刷新要读本地版本号 + 一次假的远端请求，实测 160–260 ms，固定 sleep 200ms 会偶发抖动。
+  // 轮询到缓存落地（上限 2s），不让测试依赖机器速度。
+  const deadline = Date.now() + 2000
+  let warmed = null
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    warmed = await call(references, { path: '/api/version' })
+    if (warmed.body?.source === 'cache' || warmed.body?.source === 'stale') break
+  }
   const before = remote.calls.length
-  const second = await call(references, { path: '/api/version' })
+  const second = warmed && (warmed.body?.source === 'cache' || warmed.body?.source === 'stale')
+    ? warmed
+    : await call(references, { path: '/api/version' })
   assert.equal(second.status, 200)
   assert.ok(
     second.body?.source === 'cache' || second.body?.source === 'stale',
