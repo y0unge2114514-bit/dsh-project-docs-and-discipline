@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-0.8.1-4D6BFE?style=flat-square)](docs/RELEASE-0.8.1.md)
+[![](https://img.shields.io/badge/version-0.8.2-4D6BFE?style=flat-square)](docs/RELEASE-0.8.2.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 

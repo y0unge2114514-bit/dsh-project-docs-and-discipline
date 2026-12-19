@@ -441,6 +441,45 @@ await test('工具台账：tools/result 累加后 status 与 tool_stats 能看�
   assert.ok(Array.isArray(stats.rows) && stats.rows[0].tool === 'read', '统计行不对')
 })
 
+await test('guard denials do not trip the breaker; actual failures still do', async () => {
+  const fs = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await fs.mkdtemp(join(tmpdir(), 'pd-refusal-test-'))
+  try {
+    const agent = { id: 'agent-refusal', steer() {} }
+    const { ctx, guards, handlers } = fakeCtx({ initiator: agent })
+    plugin.apply(ctx, { storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
+    const observers = handlers.filter(({ name }) => name === 'tools/result')
+    const args = { file_path: 'lib/fixture.js', content: 'export {}' }
+    const dispatch = async (execution, text) => {
+      const result = { isError: true, content: [{ type: 'text', text }] }
+      for (const { fn } of observers) await fn(execution, result)
+    }
+    const breakerFiles = async () => fs.readdir(join(storeDir, '.breakers')).catch((error) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const callId of ['denied-first', 'denied-second']) {
+      const execution = { agent, name: 'write', callId, arguments: args }
+      let refusal
+      for (const guard of guards) {
+        refusal = guard(execution)
+        if (typeof refusal === 'string') break
+      }
+      assert.equal(typeof refusal, 'string', 'fixture must reach a refusing guard')
+      await dispatch(execution, `Error: ${refusal}`)
+    }
+    assert.deepEqual(await breakerFiles(), [], 'a pre-execution denial must not trip the breaker')
+    for (const callId of ['failed-first', 'failed-second']) {
+      await dispatch({ agent, name: 'write', callId, arguments: args }, 'Error: fixture write failed: disk unavailable')
+    }
+    assert.equal((await breakerFiles()).length, 1, 'two identical execution failures still trip the breaker')
+  } finally {
+    await fs.rm(storeDir, { recursive: true, force: true })
+  }
+})
+
 /* ------------------------------------------------- 4. guards fail open */
 
 await test('guard 内部抛错时放行本次调用（fail-open）', async () => {

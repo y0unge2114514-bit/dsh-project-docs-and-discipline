@@ -234,14 +234,6 @@ check('claims-guard 导出 claimExampleCall 可生成多行调用', () => {
   assert.match(text, /scope:\s*"lib\/ 门禁"/)
 })
 
-// ---------------------------------------------------------------- 静态：版本与文档
-check('HOST_BUILD 升到 20261218-1（0.8.1）', () => {
-  const buildInfo = fs.readFileSync(path.join(root, 'lib', 'build-info.js'), 'utf8')
-  assert.match(buildInfo, /HOST_BUILD\s*=\s*'20261218-1'/)
-  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.8.1')
-})
-
 if (failed > 0) {
   console.error(`\n${failed} 项失败`)
   process.exit(1)
