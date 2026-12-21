@@ -234,7 +234,8 @@ kb({ action: "record_change", key: "cache.media.disk",
 | --- | --- | --- |
 | `G-RISK-CLAIM-OTHER` | 目标在他人活跃认领范围内 | `list_claims` 确认 → `post_message` 协商，或改写到自己的认领路径 |
 | `G-RISK-OUTSIDE-CLAIM` | 目标不在自己认领路径内 | `claim_work`（`claim_id` + `paths`）把该路径加入认领，或改写到已认领目录 |
-| `G-RISK-OVERWRITE` | 目标已存在（已有交付 / 旧稿） | 换新文件名或新修订号保留旧稿；确需替换先说明原因 |
+| `G-RISK-OVERWRITE` | 目标已存在**且不在自己机读认领的路径内** | `claim_work`（`paths` 点名该文件或所在目录）后重试，或换新文件名/新修订号保留旧稿 |
+| `G-RISK-OVERWRITE-IN-CLAIM` | 目标已存在，但在自己认领范围内（0.8.3 起） | 放行 —— 改自己的文件是正常工作，git 留历史即可 |
 | `G-RISK-SHARED` | 共享关键文件（`PROJECT.md` / `COLLAB.md` / 既有 `docs/`）且未认领覆盖 | 让认领 `paths` 明确包含该文件，或改用 `append_doc` 追加 |
 | `G-RISK-NO-PATHS` | 自己的认领没填机读 `paths` | `claim_work`（`claim_id` + `paths`）补填后重试 |
 | `G-RISK-NEW-IN-CLAIM` | 已认领范围内新增独立交付物 | 放行（0.7.0 曾误拦） |

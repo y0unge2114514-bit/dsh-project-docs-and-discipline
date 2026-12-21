@@ -190,10 +190,23 @@ test('trace_report 用真实 trace 仍可清空', () => {
   let state = emptyState()
   state = recordFailure(state, { fingerprint: fp(SAMPLE), at: '2026-12-17T00:00:00.000Z' }).state
   state = recordFailure(state, { fingerprint: fp(SAMPLE), at: '2026-12-17T00:00:05.000Z' }).state
+  // 0.8.2：traceEvidence 只查结构；清桶还要求「文件:行号 → 它做了什么 → 为什么导致当前结果」的因果链
   assert.equal(traceEvidence('lib/x.js:12 读取 config.json').ok, true)
-  const cleared = tryClear(state, 'lib/x.js:12 读取 config.json')
+  assert.equal(traceEvidence('lib/x.js:12 读取 config.json → 读到空数组 → 渲染时越界崩溃').ok, true)
+  const cleared = tryClear(state, 'lib/x.js:12 读取 config.json → 读到空数组 → 渲染时越界崩溃')
   assert.equal(cleared.cleared, true)
   assert.equal(isWriteBlocked(cleared.state), false)
+})
+
+test('拒绝信息逐项给出 trace 证据缺项与可复制修补结构', () => {
+  let state = emptyState()
+  state = recordFailure(state, { fingerprint: fp(SAMPLE), at: '2026-12-17T00:00:00.000Z' }).state
+  state = recordFailure(state, { fingerprint: fp(SAMPLE), at: '2026-12-17T00:00:05.000Z' }).state
+  const result = tryClear(state, 'Program.cs:2841 只读取 configs.zip')
+  assert.equal(result.cleared, false)
+  assert.deepEqual(result.missing, ['失败因果说明'])
+  assert.match(result.fix, /Program\.cs:2841/)
+  assert.match(result.fix, /→/)
 })
 
 console.log('\nreadOnlyCommand: curl / wget 收紧')

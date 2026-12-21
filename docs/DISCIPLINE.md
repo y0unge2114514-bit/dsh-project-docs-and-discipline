@@ -332,7 +332,7 @@
 
 0.7.0 的门禁擅长「检查有没有走流程」，不擅长「判断这个流程是否在防止眼前的错误」：一次文档查找失败能把整项任务锁进 Trace Mode，用户回「继续」仍被要求补范围记录，PPT 交付物被要求 HTTP 状态行。0.8.0 不加新门禁，只改三件事：**什么时候该拦、拦了怎么恢复、交付拿什么证据算数**。
 
-1. **风险分级**（`lib/risk-policy.js`，开关 `riskGuard`）：只看路径 / 操作 / 认领范围，**不看模型名**。`hard` = 写他人活跃认领范围、覆盖已有交付物、删改 `PROJECT.md`/`COLLAB.md`/`docs/` 既有版本、跨出自己认领目录；`soft` = 自己认领目录内**新增**独立交付物；`read` = 读 / 搜 / 只读命令，永远放行。拒绝时带规则 ID（`G-RISK-CLAIM-OTHER`、`G-RISK-OUTSIDE-CLAIM`、`G-RISK-OVERWRITE`、`G-RISK-SHARED` 等）与恢复步骤。
+1. **风险分级**（`lib/risk-policy.js`，开关 `riskGuard`）：只看路径 / 操作 / 认领范围，**不看模型名**。`hard` = 写他人活跃认领范围、覆盖**未认领**的已有交付物、删改 `PROJECT.md`/`COLLAB.md`/`docs/` 既有版本、跨出自己认领目录；`soft` = 自己认领目录内**新增或改写**交付物（0.8.3 起「覆盖已有」在自己机读认领内放行，见 `G-RISK-OVERWRITE-IN-CLAIM`）；`read` = 读 / 搜 / 只读命令，永远放行。拒绝时带规则 ID（`G-RISK-CLAIM-OTHER`、`G-RISK-OUTSIDE-CLAIM`、`G-RISK-OVERWRITE`、`G-RISK-SHARED` 等）与**真正走得通**的恢复步骤。
 2. **认领可机读**（`lib/claim-policy.js`）：`claim_work` 可填 `paths: string[]`；未填时从 `scope` 文本提取路径兜底，`list_claims` 标注「scope 不可机读」并提示补填。
 3. **断路器按「Agent × 规则 × 目标」分桶**（`lib/circuit-breaker.js`，开关 `scopedBreaker`）：`TRIP_THRESHOLD = 2` 不变，但只锁触发失败的那个目标；只读诊断命令永不被断路拦截；`curl`/`wget` 仅在无写方法（`-X POST/PUT/PATCH/DELETE`、`-d`、`--data`、`-F`）且无 `-o` 时判只读；参数校验失败记 `soft` 不计数。报错给出 `rule_id: "G-CIRCUIT"` 与 `trigger_id`，按 `trace_report` **单步解锁**（校验 `trigger_id` / 规则 ID 与当前桶一致，只清该桶）。
 4. **用户确认持久化**（`lib/confirmations.js`，开关 `confirmationGate`）：用户显式确认（继续 / 按这个做 / 可以 / 确认）且上一轮有方案摘要时落盘 `.confirmations.json`（项目 + 范围哈希），24 小时内同范围复用；`plan gate` / `claim guard` 读取它，不再要求补范围记录；`hard` 拦截不因确认而放行。
