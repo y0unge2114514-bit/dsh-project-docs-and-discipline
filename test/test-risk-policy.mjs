@@ -123,7 +123,7 @@ test('④ 覆盖已存在交付且未认领 → hard（回归 2：覆盖旧稿�
   assert.match(verdict.recovery, /新文件名|新修订|v2|覆盖/)
 })
 
-test('④b 自己认领内覆盖旧稿 → 仍为 hard（回归 2）', () => {
+test('④b 自己认领内覆盖旧稿 → soft（0.8.3：自家范围内改写不再锁死，见 test/test-risk-overwrite.mjs）', () => {
   const verdict = classifyRisk({
     toolName: 'write',
     args: { file_path: 'out/deliverables/deck.pptx' },
@@ -132,8 +132,8 @@ test('④b 自己认领内覆盖旧稿 → 仍为 hard（回归 2）', () => {
     projectRoot: ROOT,
     others: [],
   })
-  assert.equal(verdict.level, 'hard')
-  assert.equal(verdict.ruleId, RISK_RULE_IDS.overwrite)
+  assert.equal(verdict.level, 'soft')
+  assert.equal(verdict.ruleId, RISK_RULE_IDS.overwriteInClaim)
 })
 
 test('⑤ claim.paths 缺失时由 scope 文本回退解析，并标记不可机读', () => {

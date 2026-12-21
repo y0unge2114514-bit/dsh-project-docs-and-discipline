@@ -113,6 +113,13 @@ test('index.js: 系统提示会列出该 agent 所有被触发的桶', () => {
   assert.match(indexSource, /breakerEntriesOf\(agentId\)/)
 })
 
+test('index.js: trace_report 恢复只改精确匹配的目标桶', () => {
+  assert.match(indexSource, /const candidates = tripped\.filter\(\(entry\) => triggerIdOf\(entry\.state\) === triggerId\)/)
+  assert.match(indexSource, /targetEntry = candidates\.find\(\(entry\) => breakerScopeMatches\(entry, requestedTarget\)\)/)
+  assert.match(indexSource, /persistBreaker\(agentId, targetEntry\.scopeKey\)/)
+  assert.doesNotMatch(indexSource, /for \(const entry of candidates\)\s*\{\s*entry\.state = result\.state/)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failures.length > 0) {
   console.log('\n失败详情：')

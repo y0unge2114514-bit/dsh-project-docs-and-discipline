@@ -579,7 +579,8 @@ await check('breaker: two identical failures trip it and only a trace clears it'
   assert.equal(wrong.cleared, false)
   assert.equal(isWriteBlocked(wrong.state), true)
 
-  const right = tryClear(state, 'Program.cs:2841 只读 configs.zip，而当前 zip 内缺 assets/kubejs 目录', 4)
+  // 0.8.2：清桶要求因果链（文件:行号 → 它做了什么 → 为什么导致当前结果），只有现象描述不够
+  const right = tryClear(state, 'Program.cs:2841 只读 configs.zip → 当前 zip 内缺 assets/kubejs 目录 → 游戏资源加载失败', 4)
   assert.equal(right.cleared, true)
   assert.equal(isWriteBlocked(right.state), false)
 })
