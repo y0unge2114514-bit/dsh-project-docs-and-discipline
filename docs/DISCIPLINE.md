@@ -354,6 +354,17 @@
 
 判据：「Agent 被拦后照着报错做，能不能不翻长文案、不猜格式，一步把门禁解锁？」
 
+### 0.22 认领人记忆跨重启恢复（0.8.4）
+
+0.8.3 把「改写自己机读认领内的既有文件」放行了，但重启（或 HMR 重载）后内存里的认领人丢了：`heldClaims` 是进程内 `Map`，`claimedInHistory` 只回布尔——`heldAgent` 返回 `undefined`，自己的活跃认领被算进 `others`，改自己文件反而收到 `G-RISK-CLAIM-OTHER` 并被要求「和自己协商」。
+
+1. **从会话日志还原认领人**（`lib/claims-guard.js` → `claimHistoryOf(events, projectId)`）：按序重放 `tool/call` 里 `data.name === 'project_docs_write'` 的 `claim_work` / `release_claim`；`project` 缺省时退到 `rawArgs` 文本包含 projectId 兜底；`claim_work` 记 `claimed = true` 并取 `agent`（缺省空串），`release_claim` 清空认领人。只作**内存丢失后的兜底**：store 里自己的活跃认领仍由 `heldAgent` 优先给出，`ownClaim` 仍以 `projectSnapshot.claims` 为准——历史说「我认领过」不会被当成活跃认领（第 8 条回归）。
+2. **接入门禁**（`lib/index.js`）：`claimedInHistory` 换成 `claimHistory(agentId, projectId)`；`claimed = heldExpiry(...) !== undefined || history.claimed`，`ownAgent = heldAgent(...) ?? (history.agent !== '' ? history.agent : undefined)`。他人活跃认领、认领范围外、未认领覆盖既有文件等硬拦一律不放宽。
+3. **升级**：Host 半只在 DSH 进程启动时加载 → 必须重启 DSH；`project_docs → status` 显示 `host-build 20261222-2` 才算生效；无新增开关。
+4. **回归**：`test/test-claim-restart-084.mjs`（8 项：纯函数 5 + 集成 3，已挂入 `npm test`）。写出「认领、重启、改文件」的测试修法：先写 fail 的测试并确认 RED，再动实现。
+
+判据：「门禁拦下后给的恢复动作，执行完必须真的能放行；说『目标属于你』的报错不能同时说『对方也是你』。」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
