@@ -25,3 +25,5 @@
 ### 生效确认
 
 Host 构建号 `20261222-3`（`lib/build-info.js`），版本 `0.8.5`。重启 DSH 后 `project_docs → status` 应显示 `host-build 20261222-3`；随后在**活跃认领**状态下改写既有文件必须放行（真实验收见 WORKLOG）。
+
+真实验收（2026-12-22 15:07 +08:00）：`project_docs → status` 返回 `host_build: 20261222-3`、`pid 3096`；本条文字正是重启后在活跃认领（`#20261222T053448237-aa0bb9`）状态下改写既有文件的写入结果——没被 `G-RISK-CLAIM-OTHER` / `G-RISK-OVERWRITE` 拦下，说明会话日志里 JSON 字符串形态的 `arguments` 已被正确回放为「我自己的认领」。
