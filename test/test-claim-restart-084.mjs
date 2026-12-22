@@ -54,6 +54,22 @@ await test('claimHistoryOf：claim_id 续期仍记得认领人', () => {
   assert.deepEqual(claimHistoryOf(events, 'p1'), { claimed: true, agent: 'lead' })
 })
 
+await test('claimHistoryOf：真实 session 日志里 arguments 是 JSON 字符串', () => {
+  // 取自真实 session.v4.jsonl：data.arguments 是字符串，不是对象。
+  const events = [
+    { type: 'tool/call', seq: 1, data: { name: 'project_docs_write', arguments: JSON.stringify({ action: 'claim_work', project: 'p1', agent: 'lead', scope: '0.8.4', paths: ['lib/**'] }) } },
+    { type: 'tool/call', seq: 2, data: { name: 'project_docs_write', arguments: JSON.stringify({ action: 'claim_work', project: 'p2', agent: 'other', scope: 'x' }) } },
+  ]
+  assert.deepEqual(claimHistoryOf(events, 'p1'), { claimed: true, agent: 'lead' })
+  events.push({ type: 'tool/call', seq: 3, data: { name: 'project_docs_write', arguments: JSON.stringify({ action: 'release_claim', project: 'p1', agent: 'lead' }) } })
+  assert.deepEqual(claimHistoryOf(events, 'p1'), { claimed: false, agent: '' })
+})
+
+await test('claimHistoryOf：损坏的 JSON 字符串不算认领', () => {
+  const events = [{ type: 'tool/call', data: { name: 'project_docs_write', arguments: '{"action":"claim_work","project":"p1"' } }]
+  assert.deepEqual(claimHistoryOf(events, 'p1'), { claimed: false, agent: '' })
+})
+
 await test('claimHistoryOf：畸形事件不抛异常', () => {
   const events = [null, { type: 'tool/call' }, { type: 'tool/call', data: { name: 'project_docs_write', arguments: null } }]
   assert.deepEqual(claimHistoryOf(events, 'p1'), { claimed: false, agent: '' })

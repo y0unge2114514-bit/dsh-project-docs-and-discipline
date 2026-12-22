@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-0.8.4-4D6BFE?style=flat-square)](docs/RELEASE-0.8.4.md)
+[![](https://img.shields.io/badge/version-0.8.5-4D6BFE?style=flat-square)](docs/RELEASE-0.8.5.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -232,7 +232,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 | 规则 ID | 拦截场景 | 恢复 |
 | --- | --- | --- |
-| `G-RISK-CLAIM-OTHER` | 目标在他人活跃认领范围内 | `list_claims` 确认 → `post_message` 协商，或改写到自己的认领路径；**矛盾**：报错说目标属于自己 / 让去和自己协商，说明进程重启丢了内存里的认领人（0.8.4 起从会话日志重放还原，不再发生） |
+| `G-RISK-CLAIM-OTHER` | 目标在他人活跃认领范围内 | `list_claims` 确认 → `post_message` 协商，或改写到自己的认领路径；**矛盾**：报错说目标属于自己 / 让去和自己协商，说明进程重启丢了内存里的认领人（0.8.4 起从会话日志重放还原，不再发生；0.8.5 修正日志里 `arguments` 为 JSON 字符串的解析） |
 | `G-RISK-OUTSIDE-CLAIM` | 目标不在自己认领路径内 | `claim_work`（`claim_id` + `paths`）把该路径加入认领，或改写到已认领目录 |
 | `G-RISK-OVERWRITE` | 目标已存在**且不在自己机读认领的路径内** | `claim_work`（`paths` 点名该文件或所在目录）后重试，或换新文件名/新修订号保留旧稿 |
 | `G-RISK-OVERWRITE-IN-CLAIM` | 目标已存在，但在自己认领范围内（0.8.3 起） | 放行 —— 改自己的文件是正常工作，git 留历史即可 |

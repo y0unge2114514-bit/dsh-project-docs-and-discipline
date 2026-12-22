@@ -365,6 +365,18 @@
 
 判据：「门禁拦下后给的恢复动作，执行完必须真的能放行；说『目标属于你』的报错不能同时说『对方也是你』。」
 
+### 0.23 会话日志的 `arguments` 是字符串（0.8.5）
+
+0.8.4 单测全绿、重启后真实 Host 仍把本人的认领当他人认领（`G-RISK-CLAIM-OTHER`）。根因：单测用对象构造事件，而真实 `session.v4.jsonl` 里 `tool/call` 的 `data.arguments` 是 **JSON 字符串**；`claimHistoryOf` 只认 object，回放恒为 `claimed:false`。教训：回放日志的测试必须用**真实日志形状**的样本。
+
+1. `lib/claims-guard.js` → `claimHistoryOf`：`arguments` 为字符串时 `JSON.parse`，解析失败按无参数处理并退到文本兜底；对象形态照旧。
+2. `lib/index.js` → `claimedAgentsFromHistory`：同源修复（认领提醒同样读 `tool/call` 日志）。
+3. 回归：`test/test-claim-restart-084.mjs` 增至 10 项（新增「arguments 是 JSON 字符串」「损坏 JSON 不算认领」）。
+4. 升级：重启 DSH 后 `project_docs → status` 显示 `host-build 20261222-3`；版本 `0.8.5`。
+5. 锁定自救记录：修复前 Host 仍加载旧 `claims-guard`，认领存在时既不能改文件也不能靠历史自证；本次先 `release_claim` 释放自己的认领（只剩 0 条），再 `claim_work` 带 `paths` 重新认领后编辑成功。门禁自身出 bug 时的恢复顺序：释放 → 重新认领 → 修 → 重启 → 真实验收。
+
+判据：「单测绿不算修好；真实进程里跑一遍原始场景才算。」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -393,4 +405,5 @@
 | 2026-12-09 | v3.1 | 新增 §0.17 空转必须能解锁：`project_docs_write` 增加第 12 个 action `retro_report`（三段式 attempts / hypothesis / next_approach，缺段点名、换汤不换药被拒、三次后交回人类），并加进项目归属门禁豁免；推进判据改为「读白名单外一律算推进」、测试失败输出记中性；修 0.5.1 的 P0 回归（`behaviourStates` 声明在门禁块内 → `write_doc`/`append_doc` 必抛 `behaviourStateOf is not defined`）；`HOST_BUILD` 升到 `20261212-1` | 另一台设备实测死锁：被判无进展后唯一出口 `acceptRetro` 没有任何工具入口，要求交复盘却无处可交；同一 agent 所有改动都在 `run_code` 内，progress 恒为 0 必然触发（m09946） |
 | 2026-12-12 | v3.2 | 新增 §0.18 grill 门禁（`lib/grill.js`：写产品代码前必须先落 `SCOPE.md`；1–3 个带推荐选项的问题＝目标 / 明确不做 / 验收；写文档本身与子 agent 豁免，否则自锁）与 §0.19 脚本配给（`lib/script-ration.js`：只差常量的复制脚本相似度 ≥0.85、同会话第 3 个脚本被拦；`no-param-merge: <理由>` 可声明例外；`lib/src/test` 内的 js/ts 不算一次性脚本）；两条由 `lib/behaviour-guards.js` 聚合，开关 `grillGate` / `scriptRationGuard`（`behaviourGuards:false` 一并关）；`HOST_BUILD` 升到 `20261214-1` | 用户要求「借鉴 grill-with-docs，用提问限制 agent、防幻觉自行扩工作量」，并新增纪律「不得编写过量脚本」（事故原型：只为改图片生成数量就写 gen-100 / gen-200 两份）（m11786，本轮在 grill 里已放行） |
 | 2026-12-18 | v3.4 | 新增 §0.21 误拦之后（0.8.1）：门禁消息首行 `【nextAction】` 置顶；断路器只认项目消费端源码（读门禁插件源码不计证据 + 一次性警告）；`verify_deliverable` 缺项逐条补法模板 + 可复制调用（`verifyFailureMessage`）；认领自判 `self` 不再误报「还没有任何活跃认领」；`traceExampleCall` / `claimExampleCall` 给出可复制调用；修 `test-version-routes` 固定 200ms 等待的时序抖动；`HOST_BUILD` 升到 `20261218-1`；版本 0.8.1；`npm test` 补挂 5 套漏登记套件（53 套 / 848 项） | 0.8.0 上线后实测：解锁动作埋在长文案末尾、缺证据只说维度不说怎么补、读门禁插件源码被当成消费端 trace；用户要求把「被拦之后怎么恢复」做到不用猜 |
+| 2026-12-22 | v3.5 | 新增 §0.22 认领人记忆跨重启恢复（0.8.4）与 §0.23 日志 `arguments` 为 JSON 字符串（0.8.5）：`claimHistoryOf` / `claimedAgentsFromHistory` 解析字符串参数；`test-claim-restart-084.mjs` 扩到 10 项；`HOST_BUILD` 升到 `20261222-3`；版本 0.8.5 | 0.8.4 重启后真实 Host 仍误拦自己认领内的文件：日志 `tool/call` 的 `arguments` 是 JSON 字符串，修复只在单测对象形状上生效 |
 | 2026-12-17 | v3.3 | 新增 §0.20 可恢复门禁（0.8.0）：风险分级 `lib/risk-policy.js`（hard/soft/read，规则 ID，只看路径/操作/认领）；认领可机读 `paths`；断路器按「Agent×规则×目标」分桶 + `trigger_id` 单步解锁 + curl/wget 只读判定 + 参数校验失败 soft；用户确认持久化 `lib/confirmations.js`；按 `deliverable_type` 验收 `lib/evidence-policy.js`（deck 要 render + 同尺寸对照，`trace_report` 要 trigger_id）；链路提醒收紧；`HOST_BUILD` 升到 `20261217-1`；版本 0.8.0；`npm test` 补挂 grill / script-ration / evidence-policy 三套件（47 套 / 774 项） | 用户试用反馈（m12398）：门禁擅长检查「有没有走流程」、不擅长判断「流程是否在防止眼前的错误」，误拦后没有恢复路径（一次文档查找失败锁整项任务、用户回「继续」仍被拦、PPT 交付物被要 HTTP 状态行）；同时 0.7.0 的 `trace_report` 只要文本里有「文件:行号」就能解锁，证据验收对非部署交付物失真 |
