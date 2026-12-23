@@ -101,10 +101,11 @@ await test('fetch 报证书错误时，回退到系统 curl 读取远端版本',
     },
     runImpl: async (command, args) => {
       calls.push([command, ...args])
-      return { ok: true, code: 0, stdout: '{"name":"x","version":"9.9.9"}', stderr: '' }
+      // Must be newer than the local CalVer version (26.12.23 and later).
+      return { ok: true, code: 0, stdout: '{"name":"x","version":"99.0.0"}', stderr: '' }
     },
   })
-  assert.equal(info.remote, '9.9.9', 'curl 回退没有生效')
+  assert.equal(info.remote, '99.0.0', 'curl 回退没有生效')
   assert.equal(info.behind, true)
   assert.equal(info.error, null)
   assert.equal(calls.length, 1)

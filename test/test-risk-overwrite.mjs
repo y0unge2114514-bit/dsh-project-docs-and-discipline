@@ -19,7 +19,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { classifyRisk, RISK_RULE_IDS } from '../lib/risk-policy.js'
 
-const ROOT = 'D:/DSHworkingArea/dsh-project-docs'
+// Derive the root from the test's own location so no machine-specific path ships.
+const ROOT = process.cwd().replace(/\\/g, '/')
 const ownClaim = { id: 'c1', agent: 'me', scope: '只动 worktree 测试', paths: ['.agents/worktrees/gate-recovery-0-8-0/test/**'] }
 const existingFile = '.agents/worktrees/gate-recovery-0-8-0/test/test-breaker-guard.mjs'
 

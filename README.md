@@ -74,10 +74,11 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **对齐门禁（0.7.0）** | grill：没写成 `SCOPE.md` 不许写产品代码；脚本配给：不为每个常量复制一份脚本 |
 | **可恢复门禁（0.8.0）** | 每条拦截带规则 ID 与**单步恢复路径**（误拦 ≤1 步解锁）；按交付类型验收（deck 要渲染 + 同尺寸对照）；断路器按 Agent × 规则 × 目标分桶；认领风险分 soft / hard；用户确认持久化 |
 | **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
+| **流程检查（26.12.23）** | `flow_status` 一次只读调用汇总：认领（含 `expires_at` / 剩余分钟 / 15 分钟内临期标记）、最近验证证据的**本地文件 md5 漂移**（fresh / stale / missing / unverifiable）、可选 Team 任务快照；并给出 `next_actions` |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、53 套回归测试 / 848 项 |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（57 个测试文件） |
 
 ## 两个工具
 
@@ -92,6 +93,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `search_docs` | 跨项目关键词检索，**含已归档**文档；旧 bug 先搜这里 |
 | `list_messages` | 留言板：`human`（人类给 agent 的留言）/ `agent`（交接、认领、警告） |
 | `list_claims` | 活跃认领：对方 agent / scope / progress / next_step |
+| `flow_status` | 只读流程检查（26.12.23）：认领临期、证据文件漂移、Team 任务（可用时）、`next_actions`；不改 store、不发网络请求，未知项目明确报错 |
 | `find_tools` | 公共工具库检索：名字、摘要、命令、用法、标签 |
 | `tool_stats` | 各工具调用次数 / 返回字节 / 重复次数——先度量再优化 |
 
@@ -215,6 +217,19 @@ kb({ action: "record_change", key: "cache.media.disk",
 - `trace_report`：同一失败连续两次 → 停下写「文件:行号 → 做了什么 → 为何导致结果」，登记后才恢复写权限。
 - `retro_report`：连续多次调用没有新信息 → 写「假设 / 实际尝试 / 换掉的下一步」；重复假设会被拒。
 
+### 流程检查 `flow_status`（26.12.23）
+
+`project_docs({ action: "flow_status", project })` 把「现在该看什么」收进一个只读视图：
+
+| 段 | 内容 | 何时为 `available: false` |
+| --- | --- | --- |
+| `claims` | 每条活跃认领带 `expires_at`、`remaining_minutes`、`expires_soon`（≤15 分钟）；过期认领**不会被这次读取删除**；`list_claims` 同样返回这些派生字段 | 项目不存在时直接报错，与 `list_claims` 一致 |
+| `evidence` | 最近 20 条验证记录，逐文件对比**插件当时机器观测的 md5**与当前 md5：`fresh` / `stale` / `missing` / `unverifiable`（旧记录、纯自报或自报与机器观测不一致） | 始终可用（可为空） |
+| `tasks` | 若当前会话的 Team 服务可用：列出任务（`scope: "team-session"`，属于会话而非单个项目）；服务缺失/Team 未开启/抛错时如实降级 | 原因为 `team-service-unavailable` / `team-disabled` / `team-error` |
+| `next_actions` | 面向当前 agent 的下一步建议（续租临期认领、复核漂移证据、处理可用任务等） | — |
+
+漂移只标记，不自动作废记录、不阻断写入；`fresh` 也只说明「本地文件自验证后未变」，不代表远端部署或结论仍然正确。`verify_deliverable` 的 `observed_artifacts` 只取机器观测结果，调用方自报的 `artifact_hashes` 仍原样保留以兼容旧记录。
+
 ### 按交付类型验收（0.8.0）
 
 `verify_deliverable` 必填维度按 `deliverable_type` 决定，不再对所有交付物一律要求三维度：
@@ -306,7 +321,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 53 个测试文件 / 848 项
+npm test           # 57 个测试文件（含 flow-status 17 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -396,7 +411,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  53 套测试 / 848 项（npm test 内），另 5 个专项脚本
+test/                  57 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 
