@@ -725,6 +725,70 @@ await check('总览标记写入后能读回，且再次 createProject 不会把�
   assert.equal(after.title, 'Overview renamed')
 })
 
+await check('withDocLock：只把 EPERM/EBUSY 当竞争，其它错误照常抛出', async () => {
+  assert.equal(store.isTransientLockError({ code: 'EPERM' }), true)
+  assert.equal(store.isTransientLockError({ code: 'EBUSY' }), true)
+  assert.equal(store.isTransientLockError({ code: 'EACCES' }), false)
+  assert.equal(store.isTransientLockError({ code: 'ENOENT' }), false)
+  assert.equal(store.isTransientLockError(null), false)
+})
+
+await check('withDocLock：Windows 删除挂起时 open 的 EPERM/EBUSY 应重试而不是写失败', async () => {
+  const target = path.join(root, 'lock-transient-open', 'A.md')
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  let opens = 0
+  const ops = {
+    ...fs,
+    open: async (...args) => {
+      opens += 1
+      if (opens <= 2) {
+        const error = new Error(opens === 1 ? 'EPERM: operation not permitted' : 'EBUSY: resource busy')
+        error.code = opens === 1 ? 'EPERM' : 'EBUSY'
+        throw error
+      }
+      return fs.open(...args)
+    },
+  }
+  let ran = false
+  await store.withDocLock(target, 'test-owner', async () => { ran = true }, ops)
+  assert.equal(ran, true)
+  assert.equal(opens, 3, `open 应被重试两次，实际调用 ${opens} 次`)
+  await assert.rejects(() => fs.stat(`${target}.lock`), { code: 'ENOENT' })
+})
+
+await check('withDocLock：读旧锁遇到删除挂起 EPERM 不应冒泡，应等待后重试', async () => {
+  const target = path.join(root, 'lock-transient-read', 'B.md')
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  let opens = 0
+  let reads = 0
+  const ops = {
+    ...fs,
+    open: async (...args) => {
+      opens += 1
+      if (opens === 1) {
+        const error = new Error('EEXIST: file already exists')
+        error.code = 'EEXIST'
+        throw error
+      }
+      return fs.open(...args)
+    },
+    readFile: async (...args) => {
+      reads += 1
+      if (reads === 1) {
+        const error = new Error('EPERM: operation not permitted, open lock')
+        error.code = 'EPERM'
+        throw error
+      }
+      return fs.readFile(...args)
+    },
+  }
+  let ran = false
+  await store.withDocLock(target, 'test-owner', async () => { ran = true }, ops)
+  assert.equal(ran, true)
+  assert.equal(opens, 2, `读旧锁 EPERM 后应重新 open 抢锁，实际 ${opens} 次`)
+  await assert.rejects(() => fs.stat(`${target}.lock`), { code: 'ENOENT' })
+})
+
 await fs.rm(root, { recursive: true, force: true })
 
 for (const name of passed) console.log(`PASS ${name}`)

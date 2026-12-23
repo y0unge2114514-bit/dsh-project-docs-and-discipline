@@ -86,7 +86,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 | action | 作用 |
 | --- | --- |
-| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建 |
+| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建；`build_relation` 给出方向：`match` / `host-ahead`（Host 比界面新，只改 Host 时正常）/ `client-ahead`（界面新、Host 是旧进程，需重启）/ `unknown`（缺值） |
 | `list_projects` | 全部项目：文档数、活跃认领数 |
 | `list_docs` | 一个项目的全部文档（项目文档 → 合作文档 → 凭证区） |
 | `read_doc` | 读一份文档，返回 `base_hash`（覆盖写时必带）；同时报告该项目活跃认领 |
@@ -306,7 +306,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 | 现象 | 原因 / 做法 |
 | --- | --- |
-| 改了代码没效果 | Host 半只在进程启动时加载：`project_docs status` 对标构建号与 pid，必要时重启 |
+| 改了代码没效果 | Host 半只在进程启动时加载：`project_docs status` 看 `host_build` / `pid` / 启动时间是否变了，必要时重启；`build_match: mismatch` 不再等于「Host 旧」——按 `build_relation` 区分方向，`host-ahead` 是只改了 Host、界面构建号未变 |
 | 客户端半没刷新 | 插件不改 `apps/web`，刷新即重读；client-plugin HMR 只在你同时跑 `pnpm run dev:web` 时免刷新 |
 | 文档写入被拒 | 缺 `base_hash`（CAS）或他人正持有认领 |
 | 想改旧条目 | `create_resource` 只用于不存在条目；已存在一律 `record_change` |
@@ -321,14 +321,14 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 57 个测试文件（含 flow-status 17 项）
+npm test           # 57 个测试文件（含 flow-status 18 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别手打）
 ```
 
-改源码后：`npm run check`（privacy + test）全绿再提交。发布时同步 `package.json` 版本与 `lib/build-info.js` 的 `HOST_BUILD`，body 用 shell 写文件避免被门禁打回。
+改源码后：`npm run check`（privacy + test）全绿再提交。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`），body 用 shell 写文件避免被门禁打回。
 
 ## 配置
 

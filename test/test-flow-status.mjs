@@ -8,13 +8,14 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as store from '../lib/store.js'
 import * as plugin from '../lib/index.js'
 import { CLAIM_EXPIRING_MINUTES, remainingMinutes, claimUrgency, artifactDrift, buildFlowStatus } from '../lib/flow-status.js'
 import { probeArtifactFile } from '../lib/evidence-observer.js'
+import { HOST_BUILD } from '../lib/build-info.js'
 
 let passed = 0
 let failed = 0
@@ -199,6 +200,31 @@ await test('flow_status：无认领、无证据、无任务服务时如实报告
   assert.deepEqual(status.tasks.items, [])
   assert.deepEqual(status.evidence, [])
   assert.deepEqual(status.next_actions, [])
+})
+
+await test('status：build_match 为 mismatch 时按 build_relation 给方向，host-ahead 不说 Host 旧', async () => {
+  const file = join(storeDir, '.client-build.jsonl')
+  const setClientBuild = async (build) => {
+    await appendFile(file, `${JSON.stringify({ build, at: new Date().toISOString() })}\n`, 'utf8')
+  }
+  await setClientBuild('00000001-1')
+  let status = await read.execute({ action: 'status' })
+  assert.equal(status.build_match, 'mismatch')
+  assert.equal(status.build_relation, 'host-ahead')
+  assert.match(status.note, /Host 构建号比界面新/)
+  assert.match(status.note, /不要凭这条差异判断 Host 没生效/)
+  assert.doesNotMatch(status.note, /仍是旧进程/)
+
+  await setClientBuild('99999999-9')
+  status = await read.execute({ action: 'status' })
+  assert.equal(status.build_relation, 'client-ahead')
+  assert.match(status.note, /Host 半仍是旧进程加载的代码/)
+
+  await setClientBuild(HOST_BUILD)
+  status = await read.execute({ action: 'status' })
+  assert.equal(status.build_match, 'match')
+  assert.equal(status.build_relation, 'match')
+  assert.match(status.note, /只在 DSH 进程启动时加载一次/)
 })
 
 let claimId

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 
-import { HOST_BUILD, buildMismatch, describeFeatures, formatHostBuild } from '../lib/build-info.js'
+import { HOST_BUILD, buildMismatch, buildRelation, describeFeatures, formatHostBuild } from '../lib/build-info.js'
 
 const tests = []
 const test = (name, fn) => tests.push({ name, fn })
@@ -37,6 +37,22 @@ test('构建号对照只在两边都有值时才判定', () => {
   assert.equal(buildMismatch('', '20261130-1'), 'unknown')
   assert.equal(buildMismatch('20261130-1', ''), 'unknown')
   assert.equal(buildMismatch(undefined, undefined), 'unknown')
+})
+
+test('构建号方向：host-ahead 是 Host 新、client-ahead 才是 Host 旧', () => {
+  assert.equal(buildRelation('20261211-1', '20261223-1'), 'host-ahead')
+  assert.equal(buildRelation('20261223-1', '20261211-1'), 'client-ahead')
+  assert.equal(buildRelation('20261223-1', '20261223-2'), 'host-ahead')
+  assert.equal(buildRelation('20261223-2', '20261223-1'), 'client-ahead')
+  assert.equal(buildRelation('20261223-1', '20261223-1'), 'match')
+  assert.equal(buildRelation('', '20261223-1'), 'unknown')
+  assert.equal(buildRelation('20261223-1', ''), 'unknown')
+  assert.equal(buildRelation(undefined, undefined), 'unknown')
+})
+
+test('非 YYYYMMDD-N 的旧式构建号回退字符串序，不抛错', () => {
+  assert.equal(buildRelation('0.8.5', '0.9.0'), 'host-ahead')
+  assert.equal(buildRelation('0.9.0', '0.8.5'), 'client-ahead')
 })
 
 let failed = 0
