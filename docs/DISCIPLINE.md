@@ -400,7 +400,7 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 判据：「恢复配置前先备份；宁可让指针回退，也不能让插件在空库上假装一切正常。」
 
-### 0.26 机械提醒：环境事实与动作前门禁（26.12.26）
+### 0.26 机械提醒：环境事实与动作前门禁（26.12.25-hotfix.2）
 
 上下文会忘，磁盘不会。凭据文件、隔离 worktree、profile 备份都明明存在，却因为上一轮没查、下一轮忘记，导致重复踩坑（例如只认 `github.token` 而漏掉 `githubclassic.token`，或未建隔离 worktree 就直接重启 Host）。
 
@@ -411,7 +411,7 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 判据：「能扫描的事实不要靠回忆；能前置检查的动作不要等失败后再解释。」
 
-### 0.27 分层记忆最小闭环（26.12.27）
+### 0.27 分层记忆最小闭环（26.12.25-hotfix.2）
 
 压缩会丢细节，但「决定、约束、待办、事实来源」不应该只存在于模型写的一次性摘要里。
 
@@ -455,5 +455,6 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-17 | v3.3 | 新增 §0.20 可恢复门禁（0.8.0）：风险分级 `lib/risk-policy.js`（hard/soft/read，规则 ID，只看路径/操作/认领）；认领可机读 `paths`；断路器按「Agent×规则×目标」分桶 + `trigger_id` 单步解锁 + curl/wget 只读判定 + 参数校验失败 soft；用户确认持久化 `lib/confirmations.js`；按 `deliverable_type` 验收 `lib/evidence-policy.js`（deck 要 render + 同尺寸对照，`trace_report` 要 trigger_id）；链路提醒收紧；`HOST_BUILD` 升到 `20261217-1`；版本 0.8.0；`npm test` 补挂 grill / script-ration / evidence-policy 三套件（47 套 / 774 项） | 用户试用反馈（m12398）：门禁擅长检查「有没有走流程」、不擅长判断「流程是否在防止眼前的错误」，误拦后没有恢复路径（一次文档查找失败锁整项任务、用户回「继续」仍被拦、PPT 交付物被要 HTTP 状态行）；同时 0.7.0 的 `trace_report` 只要文本里有「文件:行号」就能解锁，证据验收对非部署交付物失真 |
 | 2026-12-25 | v4.1 | 新增 §0.24 宿主兼容层（26.12.25）：`lib/host-compat.js` 统一服务读取、工具/路由/提示词注册与事件监听保底，`status.host_compat` 报告降级；修 `safeGuard` 在 `ctx.effect` 下返回普通对象导致 Cordis `TypeError: Invalid effect`（改为返回 disposer 函数）；修 `safeOn` 缺 `ctx.on` 的 TDZ；路由显式 `auth:"required"` 并声明 `engines.dsh >=0.2.3`；新增 `test-host-compat.mjs` 14 项与 `test-host-compat-mount.mjs` 6 项，全量 59 个测试文件通过；`HOST_BUILD` 升到 `20261225-1`；版本 `26.12.25` | DSH 大版本更新需要宿主 API 保底；真实 Host enable 曾因 `Invalid effect` 失败，mock 未覆盖 Cordis 返回值契约 |
 | 2026-12-25 | v4.2 | 新增 §0.25 防失忆存储定位（26.12.25-hotfix.1）：`lib/store-locator.js` 写稳定指针 `~/.dsh/project-docs-store.json`，配置丢失且默认库为空时回退指针库；`status` 暴露 `store_source` 与 `store_pointer_file`；新增 `test-store-locator.mjs` 5 项、mount 扩到 7 项，全量 60 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-2`；版本 `26.12.25-hotfix.1` | DSH 致命恢复重命名 `cordis.patch.yml` 后插件静默落到空默认库，看起来像全部失忆；真实库仍在原目录 |
-| 2026-12-25 | v4.3 | 新增 §0.26 机械提醒（26.12.26）：`lib/environment-facts.js` 与 `lib/mechanical-reminder.js`；`status.environment_facts` 暴露凭据/git/profile 事实；GitHub 401/403 给候选令牌提示；重启 Host 或写 `cordis.patch.yml` 前要求 profile 备份与隔离 worktree；发布脚本支持 `GITHUB_TOKEN_FILE` 与 classic 令牌回退；新增 `test-mechanical-reminder.mjs` 9 项、mount 扩到 8 项，全量 61 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-1`；版本 `26.12.26` | 用户指出 classic PAT 早已存在却被漏掉、隔离环境也忘记建立——这类环境事实需要机械扫描与动作前提醒，不能靠记忆 |
-| 2026-12-25 | v4.4 | 新增 §0.27 分层记忆最小闭环（26.12.27）：`lib/memory-ledger.js` L1 事实账本与 supersede 链、`lib/memory-recall.js` L4 召回、`lib/context-card.js` L3 状态卡、`lib/memory-observer.js` 压缩事件观测；`project_docs` 新增 `remember` / `recall`，`status.memory_compaction` 汇总宿主压缩事件；新增 `test-memory-layers.mjs` 12 项、mount 扩到 9 项，全量 62 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261227-1`；版本 `26.12.27` | 用户指出机械提醒仍是头痛医头，要求从根上解决压缩引起的大规模失忆；先把关键事实从一次性摘要里拿出来，变成可追溯、可召回、可失效的账本 |
+| 2026-12-25 | v4.3 | 新增 §0.26 机械提醒（原误标 `26.12.26`，已作废；内容并入 `26.12.25-hotfix.2`）：`lib/environment-facts.js` 与 `lib/mechanical-reminder.js`；`status.environment_facts` 暴露凭据/git/profile 事实；GitHub 401/403 给候选令牌提示；重启 Host 或写 `cordis.patch.yml` 前要求 profile 备份与隔离 worktree；发布脚本支持 `GITHUB_TOKEN_FILE` 与 classic 令牌回退；新增 `test-mechanical-reminder.mjs` 9 项、mount 扩到 8 项，全量 61 个测试文件通过；原误标构建 `20261226-1` 已作废 | 用户指出 classic PAT 早已存在却被漏掉、隔离环境也忘记建立——这类环境事实需要机械扫描与动作前提醒，不能靠记忆 |
+| 2026-12-25 | v4.4 | 新增 §0.27 分层记忆最小闭环（`26.12.25-hotfix.2`）：`lib/memory-ledger.js` L1 事实账本与 supersede 链、`lib/memory-recall.js` L4 召回、`lib/context-card.js` L3 状态卡、`lib/memory-observer.js` 压缩事件观测；`project_docs` 新增 `remember` / `recall`，`status.memory_compaction` 汇总宿主压缩事件；新增 `test-memory-layers.mjs` 12 项、mount 扩到 9 项，全量 62 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-3`；原误标版本 `26.12.27` / 构建 `20261227-1` 已作废 | 用户指出机械提醒仍是头痛医头，要求从根上解决压缩引起的大规模失忆；先把关键事实从一次性摘要里拿出来，变成可追溯、可召回、可失效的账本 |
+| 2026-12-25 | v4.5 | 纠正版本命名：`26.12.26` 与 `26.12.27` 均为错误日期，已作废；本次统一发布为 `26.12.25-hotfix.2`（构建 `20261225-3`）；旧 tag `v26.12.26`、`v26.12.27` 保留为历史并标注作废 | 用户指出版本号跳到 27 号，违反 CalVer `YY.MM.DD` + 同日 `-hotfix.N` 规范 |

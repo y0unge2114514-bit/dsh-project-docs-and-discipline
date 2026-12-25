@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.27-4D6BFE?style=flat-square)](docs/RELEASE-26.12.27.md)
+[![](https://img.shields.io/badge/version-26.12.25-hotfix.2-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.2.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -77,8 +77,8 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **流程检查（26.12.23）** | `flow_status` 一次只读调用汇总：认领（含 `expires_at` / 剩余分钟 / 15 分钟内临期标记）、最近验证证据的**本地文件 md5 漂移**（fresh / stale / missing / unverifiable）、可选 Team 任务快照；并给出 `next_actions` |
 | **宿主兼容层（26.12.25）** | 所有宿主服务读取、工具/路由/提示词注册、事件监听都经过 `lib/host-compat.js`：单个能力缺失或抛错只降级该能力，核心文档工具仍可用；`status.host_compat` 列出能力状态与原因；HTTP 路由显式声明 `auth:"required"`，`engines.dsh >=0.2.3` |
 | **防失忆定位（26.12.25-hotfix.1）** | 显式配置过 `storeDir` 就写入稳定指针 `~/.dsh/project-docs-store.json`；若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status` 的 `store_source` 标明 `config` / `pointer` / `default` |
-| **机械提醒（26.12.26）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
-| **分层记忆（26.12.27）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
+| **机械提醒（26.12.25-hotfix.2）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
+| **分层记忆（26.12.25-hotfix.2）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
@@ -327,7 +327,7 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 - `project_docs → status` 返回 `store_source`（`config` / `pointer` / `default`）与 `store_pointer_file`，可直接确认当前读的是哪个库。
 - 显式配置永远优先：改 `storeDir` 会立即更新指针；指针损坏或指向空库时回落默认库。
 
-## 机械提醒：环境事实与动作前门禁（26.12.26）
+## 机械提醒：环境事实与动作前门禁（26.12.25-hotfix.2）
 
 上下文会忘，磁盘不会。这一层把「上一轮明明查过、下一轮却忘了」的环境事实变成可机械复核的检查：
 
@@ -353,7 +353,7 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 | 端口 / 隧道 / 配额对不上 | 先 `kb view`，再回看项目文档；两者不一致报人类裁定 |
 | 徽标 / 链接不显示 | 徽标服务在公网可见；私有库或内网镜像可能拉不到 Shields |
 
-## 分层记忆：事实账本、状态卡与压缩观测（26.12.27）
+## 分层记忆：事实账本、状态卡与压缩观测（26.12.25-hotfix.2）
 
 - `remember`：向 `projects/<id>/memory/facts.jsonl` 追加事实；`memory_kind` 支持 `constraint / preference / decision / fact / blocker / todo / artifact / state`；`source_refs` 记录原始消息或文件；`supersedes` 指向旧事实，旧事实保留可追溯但不再 active。
 - `recall`：按 `query` / `memory_kind` 召回，默认排除 superseded；零命中明确提示「没有命中」；有 `source_refs` 时返回 `ref_hint`，提示用 `decompress` / `search_context` 或读文件。
@@ -456,12 +456,12 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   behaviour-guards.js  行为门禁（0.5.0+）
   host-compat.js       宿主兼容层（26.12.25）：能力探测、注册保底、事件监听兜底与诊断
   store-locator.js     防失忆存储定位（26.12.25-hotfix.1）：稳定指针与空默认库回退
-  environment-facts.js 环境事实（26.12.26）：凭据文件、git worktree、profile 备份（不读令牌正文）
-  mechanical-reminder.js 机械提醒（26.12.26）：凭据 401/403 提示、重启与 profile 写入前的隔离门禁
-  memory-ledger.js     L1 事实账本（26.12.27）：追加、去重、supersede 链、召回排序
-  memory-recall.js     L4 主动召回（26.12.27）：查询过滤与 source ref 提示
-  context-card.js      L3 状态卡（26.12.27）：按 active 事实与 hints 渲染、预算裁剪
-  memory-observer.js   压缩观测（26.12.27）：宿主 compaction 事件落盘与摘要
+  environment-facts.js 环境事实（26.12.25-hotfix.2）：凭据文件、git worktree、profile 备份（不读令牌正文）
+  mechanical-reminder.js 机械提醒（26.12.25-hotfix.2）：凭据 401/403 提示、重启与 profile 写入前的隔离门禁
+  memory-ledger.js     L1 事实账本（26.12.25-hotfix.2）：追加、去重、supersede 链、召回排序
+  memory-recall.js     L4 主动召回（26.12.25-hotfix.2）：查询过滤与 source ref 提示
+  context-card.js      L3 状态卡（26.12.25-hotfix.2）：按 active 事实与 hints 渲染、预算裁剪
+  memory-observer.js   压缩观测（26.12.25-hotfix.2）：宿主 compaction 事件落盘与摘要
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）

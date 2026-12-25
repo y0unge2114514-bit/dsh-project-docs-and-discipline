@@ -1,4 +1,6 @@
-# 26.12.27 — 分层记忆最小闭环：事实账本、状态卡与压缩观测
+# 26.12.25-hotfix.2 — 分层记忆最小闭环：事实账本、状态卡与压缩观测
+
+> 命名纠正：本版本原误标为 `26.12.27`，上一版机械提醒原误标为 `26.12.26`。两者日期均应为 2026-12-25；现统一并入 `26.12.25-hotfix.2`。旧 tag `v26.12.26`、`v26.12.27` 保留为历史并标注作废。
 
 ## 问题
 
@@ -15,10 +17,10 @@
 - `lib/memory-observer.js`：监听宿主 `compaction/start|summary|end|prune`，记录到 `<storeDir>/.memory-compaction.jsonl`；`status.memory_compaction` 汇总。
 - `project_docs` 工具：新增 `remember`（写事实）与 `recall`（召回事实）两个 action；参数增加 `memory_kind`、`source_refs`、`supersedes`、`include_superseded`。
 - `lib/index.js`：状态卡在 `supervisorText` 尾部、模型指纹之前注入；`memoryCard:false` / `memoryObserve:false` 可分别关闭。
-- 版本 `26.12.27`；`HOST_BUILD` 与 `CLIENT_BUILD` 同步为 `20261227-1`。
+- 版本 `26.12.25-hotfix.2`；`HOST_BUILD` 与 `CLIENT_BUILD` 同步为 `20261225-3`。
 
 ## 验证
 
 - `npm test`：62 个测试文件全部通过；新增 `test/test-memory-layers.mjs` 12 项；`test/test-host-compat-mount.mjs` 扩到 9 项（`remember` / `recall` 读写账本、`compaction/end` 进入 `status.memory_compaction`）。
 - `npm run privacy`：0 命中。
-- 说明：以上为自动化验证。运行中的 Host 仍是旧构建；重启 DSH 后 `project_docs → status` 才会显示 `host-build 20261227-1`、`memory_compaction`，新会话或绑定项目后的系统提示才会出现 `【状态卡 · L3】`。
+- 说明：以上为自动化验证。运行中的 Host 仍是旧构建；重启 DSH 后 `project_docs → status` 才会显示 `host-build 20261225-3`、`memory_compaction`，新会话或绑定项目后的系统提示才会出现 `【状态卡 · L3】`。
