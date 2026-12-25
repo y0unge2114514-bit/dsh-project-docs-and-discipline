@@ -10,6 +10,7 @@ DSH 大版本升级可能重命名、移除宿主服务或改变注册行为。�
 - `lib/index.js` 接入兼容层：工具、门禁、面板路由、系统提示词、事件监听均走保底边界；`project_docs status` 增加 `host_compat` 诊断快照。
 - 修复 `safeOn` 在缺少 `ctx.on` 时引用尚未初始化的 `wrapped` 导致的 TDZ 异常，并补回归测试。
 - 修复真实 Host enable 失败：`safeGuard` 在 `ctx.effect(() => safeGuard(...))` 中返回普通对象，Cordis 抛出 `TypeError: Invalid effect`；改为返回 disposer 函数，并用真实 Cordis 最小加载复现验证。
+- 接入 DSH 路由准入：`/project-docs` 路由显式声明 `auth: "required"`，删除对已移除的 `HostConnectionService.authorizeIndex` 的依赖；`package.json` 声明 `engines.dsh >=0.2.3`。
 - 构建号更新为 `20261225-1`（Host / Client 同步），版本号 `26.12.25`。
 
 ## 兼容性语义
@@ -20,7 +21,7 @@ DSH 大版本升级可能重命名、移除宿主服务或改变注册行为。�
 
 ## 验证
 
-- `npm test`：59 个测试文件全绿，含 `test/test-host-compat.mjs` 14 项与 `test/test-host-compat-mount.mjs` 4 项。
+- `npm test`：59 个测试文件全绿，含 `test/test-host-compat.mjs` 14 项与 `test/test-host-compat-mount.mjs` 6 项（含路由 `auth` 与 `engines.dsh` 断言）。
 - 真实 Cordis 最小加载：修复前 `TypeError: Invalid effect`（`lib/index.js:2508`），修复后 `LOADED state 2 disposers 18 error undefined`。
 - `node scripts/privacy-scan.mjs`：本次改动的 11 个文件 0 命中；全仓仍有 127 处既有噪音（`.agents/worktrees` 49 处、用户未跟踪 `.tmp-feedback.md` 78 处），未修改这些既有文件。
 - **未完成**：尚未在重启后的真实 Host 上确认 `host_build` / `pid` / `host_compat`；当前运行 Host 仍是旧构建 `20261223-2`（安全回滚态），需用户确认后在隔离/备份验证再重启验收。

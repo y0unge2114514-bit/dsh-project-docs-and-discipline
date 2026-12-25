@@ -24,7 +24,7 @@
 - 不修改 DSH 宿主包，不依赖 `app.asar` 内的私有实现细节。
 - 不引入第三方依赖。
 - 不在缺失 `tools.guard` 时伪造“门禁仍然生效”；降级必须如实上报。
-- 不替代宿主鉴权，不改变 webServer 路由默认 `auth: "required"` 的策略。
+- 接入宿主鉴权：路由显式声明 `auth: "required"`，并声明 `engines.dsh >=0.2.3`；不自行实现半套鉴权。
 - 客户端 `lib/client.js` 保底不在本轮必做范围，另列。
 
 ## 2. 审计发现（当前宿主 + 插件调用面）
@@ -103,13 +103,13 @@ export function safeSection(systemPrompt, spec, compat)
 | `sessions` | 项目绑定/会话相关检查跳过并记录；核心文档工具可用 | 绑定与部分 flow_status 降级 | `degraded` |
 | `agents` | agent 相关观察/flow_status 跳过并记录；核心工具可用 | 部分跨 agent 功能降级 | `degraded` |
 | `jobs` | 已有本地 LRU 任务总线兜底 | 任务状态不跨进程持久化 | `degraded`（已有） |
-| `connection` / 鉴权 | 不依赖 `authorizeIndex`；路由保持宿主默认 `auth:"required"`；插件内 origin 检查失败只记录 | 由宿主返回 401/403/503 | `info` / `degraded` |
+| `connection` / 鉴权 | 不依赖 `authorizeIndex`；路由显式声明 `auth:"required"`，由宿主 `webserver/authorize` 校验；插件内 origin 检查失败只记录 | 由宿主返回 401/403/503 | `info` / `degraded` |
 | client `locale` / `slots` | 本轮不做；后续面板不注册或用原文 fallback | 插件面板不可用 | `unavailable` |
 
 ### 3.3 已确认的裁定
 
 - **裁定 A（用户已选）**：可选宿主能力缺失时 **fail-open 但可见**——核心文档工具继续工作，无法强制的能力（如 `tools.guard`）标记 `degraded`，不假装门禁仍在。理由：大版本升级时“插件完全不加载”比“门禁暂时降级且有诊断”更糟；但必须让用户知道哪一层没生效。
-- **裁定 C（随设计确认）**：不调用不存在的 `authorizeIndex`；HTTP 路由保持宿主默认鉴权，插件只在 handler 内做 best-effort 同源检查。理由：当前宿主真实防线是 `webserver/authorize`，插件不应复制一套半吊子鉴权；但必须在文档和诊断中写明插件侧不再声称“已鉴权”。
+- **裁定 C（随设计确认）**：不调用不存在的 `authorizeIndex`；HTTP 路由显式声明 `auth:"required"`，由宿主 `webserver/authorize` 校验，插件只在 handler 内做 best-effort 同源检查。理由：当前宿主真实防线是 `webserver/authorize`，插件不应复制一套半吊子鉴权；但必须在文档和诊断中写明插件侧不再声称“已鉴权”。
 
 ## 4. 实施拆分（每项 2–5 分钟，测试先行）
 
@@ -171,7 +171,7 @@ export function safeSection(systemPrompt, spec, compat)
 - **吞异常掩盖 bug**：所有吞掉的异常都带 `label` 记录到诊断 + `console.warn`，测试断言诊断内容；不是静默 `catch {}`。
 - **事件包装改变返回值语义**：只包装插件监听器，不改宿主派发；`safeOn` 对 waterfall 事件在异常路径调用 `next()`，并用单元测试锁住。
 - **`tools.guard` 降级导致误以为有门禁**：诊断状态用 `degraded`，`status` 可见；在 README/发布说明写明“guard 不可用时门禁不生效”。
-- **路由鉴权**：不新增 anonymous 路由；保持默认 `auth:"required"`。若未来宿主移除 `webServer` 默认鉴权，插件不自行兜底成公开接口，而是记录 `unavailable` 并让宿主返回拒绝。
+- **路由鉴权**：不新增 anonymous 路由；显式声明 `auth:"required"` 并由宿主 `webserver/authorize` 校验。若未来宿主移除该机制，插件不自行兜底成公开接口，而是记录 `unavailable` 并让宿主返回拒绝。
 - **回退**：所有改动集中在 `lib/host-compat.js` + `lib/index.js` 调用点替换；如出现回归，`git revert` 对应提交即可恢复原行为，不涉及数据迁移。
 
 ## 6. 验收标准

@@ -6,6 +6,7 @@
  * report what degraded in `project_docs status.host_compat`.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 let passed = 0
 let failed = 0
@@ -165,6 +166,18 @@ await test('agent/created 监听器收到畸形载荷也不向外抛', async () 
     assert.doesNotThrow(() => entry.fn({ agent: null }), 'agent/created 监听器不应因空 agent 抛错')
     assert.doesNotThrow(() => entry.fn({ agent: { id: 'a1' } }), 'agent/created 监听器不应因缺方法抛错')
   }
+})
+
+await test('路由显式声明 auth:"required"，不依赖已移除的 authorizeIndex', async () => {
+  const { ctx, routes } = fakeCtx()
+  plugin.apply(ctx, {})
+  assert.equal(routes.length, 1, '应注册一条 project-docs 路由')
+  assert.equal(routes[0].auth, 'required')
+})
+
+await test('package.json 声明 engines.dsh >=0.2.3', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.engines?.dsh, '>=0.2.3')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
