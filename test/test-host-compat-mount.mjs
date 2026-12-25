@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import * as store from '../lib/store.js'
 
 let passed = 0
 let failed = 0
@@ -233,6 +234,43 @@ await test('status 暴露 environment_facts，机械提醒门禁在缺备份时�
     else process.env.DSH_HOME = oldHome
     if (oldProfile === undefined) delete process.env.DSH_PROFILE_DIR
     else process.env.DSH_PROFILE_DIR = oldProfile
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 status', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-memory-'))
+  try {
+    const storeDir = path.join(root, 'store')
+    await store.createProject(storeDir, { id: 'demo', title: 'Demo', seed: false })
+    const { ctx, registered, handlers } = fakeCtx()
+    plugin.apply(ctx, { storeDir })
+    const written = await registered.get('project_docs_write').execute({
+      action: 'remember',
+      project: 'demo',
+      text: '采用五层记忆架构',
+      memory_kind: 'decision',
+      source_refs: ['m62575'],
+    })
+    assert.equal(written.action, 'remember')
+    assert.equal(written.created, true)
+    const recalled = await registered.get('project_docs').execute({
+      action: 'recall',
+      project: 'demo',
+      query: '五层记忆',
+    })
+    assert.equal(recalled.action, 'recall')
+    assert.equal(recalled.facts.length, 1)
+    assert.match(recalled.ref_hint, /m62575/)
+    const compactionHandlers = handlers.filter((item) => item.name === 'compaction/end')
+    assert.ok(compactionHandlers.length >= 1, '应注册 compaction/end 观测器')
+    for (const entry of compactionHandlers) {
+      await entry.fn({ compactionId: 'c1', shadowedTokenCount: 2048 })
+    }
+    const status = await registered.get('project_docs').execute({ action: 'status' })
+    assert.equal(status.memory_compaction.ends, 1)
+    assert.equal(status.memory_compaction.unexpectedEnds, 1)
+  } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })

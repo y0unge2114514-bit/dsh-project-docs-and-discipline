@@ -411,6 +411,18 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 判据：「能扫描的事实不要靠回忆；能前置检查的动作不要等失败后再解释。」
 
+### 0.27 分层记忆最小闭环（26.12.27）
+
+压缩会丢细节，但「决定、约束、待办、事实来源」不应该只存在于模型写的一次性摘要里。
+
+1. L1 事实账本：`lib/memory-ledger.js` 在 `projects/<id>/memory/facts.jsonl` 追加事实，支持 `constraint / preference / decision / fact / blocker / todo / artifact / state` 八类；相同 active 事实不重复追加；`supersedes` 形成可追溯链，旧事实保留但不再 active；`source_refs` 指向原始消息或文件。
+2. L4 主动召回：`project_docs → action:"recall"` 按 `query` / `memory_kind` 召回，默认排除 superseded；零命中明确说「没有命中」；有 `source_refs` 时给出 `ref_hint`，提示用 `decompress` / `search_context` 或读文件。
+3. L3 状态卡：`lib/context-card.js` 只取 active 事实，按最近用户消息、cwd 等 hints 排序，输出 `【状态卡 · L3】`，默认最多 1800 字符 / 10 条；由 `supervisorText` 在模型指纹之前注入，绑定项目后才出现。
+4. 压缩观测：`lib/memory-observer.js` 监听宿主 `compaction/start|summary|end|prune`，写入 `<storeDir>/.memory-compaction.jsonl`，`status.memory_compaction` 汇总；`memoryCard:false` / `memoryObserve:false` 可分别关闭。
+5. `test-memory-layers.mjs` 12 项、`test-host-compat-mount.mjs` 扩到 9 项锁定账本、召回、状态卡与压缩观测契约。
+
+判据：「摘要可以丢，账本不能丢；关键事实要有稳定 ID、来源与失效链。」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -444,3 +456,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.1 | 新增 §0.24 宿主兼容层（26.12.25）：`lib/host-compat.js` 统一服务读取、工具/路由/提示词注册与事件监听保底，`status.host_compat` 报告降级；修 `safeGuard` 在 `ctx.effect` 下返回普通对象导致 Cordis `TypeError: Invalid effect`（改为返回 disposer 函数）；修 `safeOn` 缺 `ctx.on` 的 TDZ；路由显式 `auth:"required"` 并声明 `engines.dsh >=0.2.3`；新增 `test-host-compat.mjs` 14 项与 `test-host-compat-mount.mjs` 6 项，全量 59 个测试文件通过；`HOST_BUILD` 升到 `20261225-1`；版本 `26.12.25` | DSH 大版本更新需要宿主 API 保底；真实 Host enable 曾因 `Invalid effect` 失败，mock 未覆盖 Cordis 返回值契约 |
 | 2026-12-25 | v4.2 | 新增 §0.25 防失忆存储定位（26.12.25-hotfix.1）：`lib/store-locator.js` 写稳定指针 `~/.dsh/project-docs-store.json`，配置丢失且默认库为空时回退指针库；`status` 暴露 `store_source` 与 `store_pointer_file`；新增 `test-store-locator.mjs` 5 项、mount 扩到 7 项，全量 60 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-2`；版本 `26.12.25-hotfix.1` | DSH 致命恢复重命名 `cordis.patch.yml` 后插件静默落到空默认库，看起来像全部失忆；真实库仍在原目录 |
 | 2026-12-25 | v4.3 | 新增 §0.26 机械提醒（26.12.26）：`lib/environment-facts.js` 与 `lib/mechanical-reminder.js`；`status.environment_facts` 暴露凭据/git/profile 事实；GitHub 401/403 给候选令牌提示；重启 Host 或写 `cordis.patch.yml` 前要求 profile 备份与隔离 worktree；发布脚本支持 `GITHUB_TOKEN_FILE` 与 classic 令牌回退；新增 `test-mechanical-reminder.mjs` 9 项、mount 扩到 8 项，全量 61 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-1`；版本 `26.12.26` | 用户指出 classic PAT 早已存在却被漏掉、隔离环境也忘记建立——这类环境事实需要机械扫描与动作前提醒，不能靠记忆 |
+| 2026-12-25 | v4.4 | 新增 §0.27 分层记忆最小闭环（26.12.27）：`lib/memory-ledger.js` L1 事实账本与 supersede 链、`lib/memory-recall.js` L4 召回、`lib/context-card.js` L3 状态卡、`lib/memory-observer.js` 压缩事件观测；`project_docs` 新增 `remember` / `recall`，`status.memory_compaction` 汇总宿主压缩事件；新增 `test-memory-layers.mjs` 12 项、mount 扩到 9 项，全量 62 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261227-1`；版本 `26.12.27` | 用户指出机械提醒仍是头痛医头，要求从根上解决压缩引起的大规模失忆；先把关键事实从一次性摘要里拿出来，变成可追溯、可召回、可失效的账本 |

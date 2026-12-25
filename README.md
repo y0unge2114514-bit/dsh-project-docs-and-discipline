@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.26-4D6BFE?style=flat-square)](docs/RELEASE-26.12.26.md)
+[![](https://img.shields.io/badge/version-26.12.27-4D6BFE?style=flat-square)](docs/RELEASE-26.12.27.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -78,10 +78,11 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **宿主兼容层（26.12.25）** | 所有宿主服务读取、工具/路由/提示词注册、事件监听都经过 `lib/host-compat.js`：单个能力缺失或抛错只降级该能力，核心文档工具仍可用；`status.host_compat` 列出能力状态与原因；HTTP 路由显式声明 `auth:"required"`，`engines.dsh >=0.2.3` |
 | **防失忆定位（26.12.25-hotfix.1）** | 显式配置过 `storeDir` 就写入稳定指针 `~/.dsh/project-docs-store.json`；若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status` 的 `store_source` 标明 `config` / `pointer` / `default` |
 | **机械提醒（26.12.26）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
+| **分层记忆（26.12.27）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（61 个测试文件） |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（62 个测试文件） |
 
 ## 两个工具
 
@@ -352,11 +353,18 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 | 端口 / 隧道 / 配额对不上 | 先 `kb view`，再回看项目文档；两者不一致报人类裁定 |
 | 徽标 / 链接不显示 | 徽标服务在公网可见；私有库或内网镜像可能拉不到 Shields |
 
+## 分层记忆：事实账本、状态卡与压缩观测（26.12.27）
+
+- `remember`：向 `projects/<id>/memory/facts.jsonl` 追加事实；`memory_kind` 支持 `constraint / preference / decision / fact / blocker / todo / artifact / state`；`source_refs` 记录原始消息或文件；`supersedes` 指向旧事实，旧事实保留可追溯但不再 active。
+- `recall`：按 `query` / `memory_kind` 召回，默认排除 superseded；零命中明确提示「没有命中」；有 `source_refs` 时返回 `ref_hint`，提示用 `decompress` / `search_context` 或读文件。
+- 状态卡：`supervisorText` 在模型指纹之前按当前绑定项目注入 `【状态卡 · L3】`，只取 active 事实，结合最近用户消息与 cwd 排序，默认最多 1800 字符 / 10 条；`memoryCard:false` 关闭。
+- 压缩观测：监听宿主 `compaction/start|summary|end|prune`，记录到 `<storeDir>/.memory-compaction.jsonl`，`status.memory_compaction` 汇总；`memoryObserve:false` 关闭。
+
 ## 自检与发布
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 61 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 8 项、store-locator 5 项、mechanical-reminder 9 项）
+npm test           # 62 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 9 项、store-locator 5 项、mechanical-reminder 9 项、memory-layers 12 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -392,6 +400,8 @@ npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别�
 | `subagentTeam` | `true` | 子 agent 预算提示；`{ enabled, limit }` 调整（limit 默认 4，夹 1–32） |
 | `projectBinding` | `true` | 首次写操作前强制确认项目归属 |
 | `mechanicalReminder` | `true` | 环境事实与动作前机械提醒；`false` 或 `{ enabled: false }` 关闭 |
+| `memoryCard` | `true` | 在系统提示尾部注入 L3 状态卡；`false` 关闭 |
+| `memoryObserve` | `true` | 记录宿主压缩事件到 `.memory-compaction.jsonl`；`false` 关闭 |
 | `longCommandGuard` | `true` | 超过 30 秒的前台命令打回一次，要求 `run_in_background` 或 `timeoutMs: 30000` |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组） |
 | `repeatReadGuard` | `true` | 同一文件没变又被重读时打回 |
@@ -448,10 +458,14 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   store-locator.js     防失忆存储定位（26.12.25-hotfix.1）：稳定指针与空默认库回退
   environment-facts.js 环境事实（26.12.26）：凭据文件、git worktree、profile 备份（不读令牌正文）
   mechanical-reminder.js 机械提醒（26.12.26）：凭据 401/403 提示、重启与 profile 写入前的隔离门禁
+  memory-ledger.js     L1 事实账本（26.12.27）：追加、去重、supersede 链、召回排序
+  memory-recall.js     L4 主动召回（26.12.27）：查询过滤与 source ref 提示
+  context-card.js      L3 状态卡（26.12.27）：按 active 事实与 hints 渲染、预算裁剪
+  memory-observer.js   压缩观测（26.12.27）：宿主 compaction 事件落盘与摘要
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  61 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  62 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 
