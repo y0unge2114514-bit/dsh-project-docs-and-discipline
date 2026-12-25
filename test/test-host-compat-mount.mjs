@@ -6,7 +6,9 @@
  * report what degraded in `project_docs status.host_compat`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 let passed = 0
 let failed = 0
@@ -178,6 +180,32 @@ await test('路由显式声明 auth:"required"，不依赖已移除的 authorize
 await test('package.json 声明 engines.dsh >=0.2.3', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(pkg.engines?.dsh, '>=0.2.3')
+})
+
+await test('配置缺失且默认库为空时回退指针库，status 暴露 store_source', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-locator-'))
+  const oldHome = process.env.DSH_HOME
+  const oldPointer = process.env.DSH_PROJECT_DOCS_POINTER
+  try {
+    const real = path.join(root, 'real-store')
+    mkdirSync(path.join(real, 'projects', 'p1'), { recursive: true })
+    const pointer = path.join(root, 'pointer.json')
+    writeFileSync(pointer, JSON.stringify({ storeDir: real }), 'utf8')
+    process.env.DSH_HOME = path.join(root, 'profile')
+    process.env.DSH_PROJECT_DOCS_POINTER = pointer
+    const { ctx, registered } = fakeCtx()
+    plugin.apply(ctx, {})
+    const status = await registered.get('project_docs').execute({ action: 'status' })
+    assert.equal(status.store_source, 'pointer')
+    assert.equal(status.store_dir, path.resolve(real))
+    assert.equal(status.store_pointer_file, pointer)
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    if (oldPointer === undefined) delete process.env.DSH_PROJECT_DOCS_POINTER
+    else process.env.DSH_PROJECT_DOCS_POINTER = oldPointer
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25.md)
+[![](https://img.shields.io/badge/version-26.12.25--hotfix.1-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.1.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -76,10 +76,11 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
 | **流程检查（26.12.23）** | `flow_status` 一次只读调用汇总：认领（含 `expires_at` / 剩余分钟 / 15 分钟内临期标记）、最近验证证据的**本地文件 md5 漂移**（fresh / stale / missing / unverifiable）、可选 Team 任务快照；并给出 `next_actions` |
 | **宿主兼容层（26.12.25）** | 所有宿主服务读取、工具/路由/提示词注册、事件监听都经过 `lib/host-compat.js`：单个能力缺失或抛错只降级该能力，核心文档工具仍可用；`status.host_compat` 列出能力状态与原因；HTTP 路由显式声明 `auth:"required"`，`engines.dsh >=0.2.3` |
+| **防失忆定位（26.12.25-hotfix.1）** | 显式配置过 `storeDir` 就写入稳定指针 `~/.dsh/project-docs-store.json`；若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status` 的 `store_source` 标明 `config` / `pointer` / `default` |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（59 个测试文件） |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（60 个测试文件） |
 
 ## 两个工具
 
@@ -315,12 +316,22 @@ DSH 大版本更新可能改名或移除宿主服务、改变注册签名，或�
 
 门禁判定规则本身未改动；兼容层只决定宿主调用失败时是否降级，不改变规则命中后的允许/拒绝结论。
 
+## 防失忆：稳定存储定位（26.12.25-hotfix.1）
+
+DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插件的 `storeDir` 配置因此丢失时，旧逻辑会静默落到空的默认库，看起来像「所有项目文档都没了」，而真实数据仍在原目录。
+
+- `lib/store-locator.js` 在插件以显式 `storeDir` 启动时，把该路径写入 `~/.dsh/project-docs-store.json`（可用 `DSH_PROJECT_DOCS_POINTER` 覆盖指针路径）。
+- 当配置缺失、默认库 `projects/` 下没有任何项目、而指针库有项目时，自动回退到指针库；默认库已有项目或显式配置了新库时不会被指针覆盖。
+- `project_docs → status` 返回 `store_source`（`config` / `pointer` / `default`）与 `store_pointer_file`，可直接确认当前读的是哪个库。
+- 显式配置永远优先：改 `storeDir` 会立即更新指针；指针损坏或指向空库时回落默认库。
+
 ## 常见坑
 
 | 现象 | 原因 / 做法 |
 | --- | --- |
 | 改了代码没效果 | Host 半只在进程启动时加载：`project_docs status` 看 `host_build` / `pid` / 启动时间是否变了，必要时重启；`build_match: mismatch` 不再等于「Host 旧」——按 `build_relation` 区分方向，`host-ahead` 是只改了 Host、界面构建号未变 |
 | 客户端半没刷新 | 插件不改 `apps/web`，刷新即重读；client-plugin HMR 只在你同时跑 `pnpm run dev:web` 时免刷新 |
+| 项目文档突然「全没了」 | 先看 `status.store_source` 与 `store_dir`，不要新建空库：DSH 致命恢复可能重命名了 `cordis.patch.yml`（查找同目录 `*.bak-<epoch>`），真实库通常仍在原 `storeDir` |
 | 文档写入被拒 | 缺 `base_hash`（CAS）或他人正持有认领 |
 | 想改旧条目 | `create_resource` 只用于不存在条目；已存在一律 `record_change` |
 | 阶段做完 `gate` 不过 | 忘了 `audit`；或别人之后改过值，你的核对已失效 |
@@ -334,7 +345,7 @@ DSH 大版本更新可能改名或移除宿主服务、改变注册签名，或�
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 59 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 6 项）
+npm test           # 60 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 7 项、store-locator 5 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -347,7 +358,7 @@ npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别�
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `storeDir` | 空（回退 `<DSH_HOME>/project-docs`） | 文档库根目录 |
+| `storeDir` | 空（回退 `<DSH_HOME>/project-docs`） | 文档库根目录；显式配置会写入稳定指针，配置丢失且默认库为空时回退到指针库 |
 | `disciplinePrompt` | `true` | 是否注入纪律段落 |
 | `disciplineGuard` | `true` | 新 Agent 首次工具调用拦截一次 |
 | `disciplineGuardMode` | `early` | `write` 则只拦首次 `write`/`edit` |
@@ -422,10 +433,11 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   claims-guard.js      认领归属判定
   behaviour-guards.js  行为门禁（0.5.0+）
   host-compat.js       宿主兼容层（26.12.25）：能力探测、注册保底、事件监听兜底与诊断
+  store-locator.js     防失忆存储定位（26.12.25-hotfix.1）：稳定指针与空默认库回退
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  59 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  60 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 
