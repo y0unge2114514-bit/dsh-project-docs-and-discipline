@@ -161,6 +161,14 @@ await test('tools.guard 缺失时 status.host_compat 如实标记降级', async 
   assert.equal(route.status, 'degraded')
 })
 
+await test('status 返回值是无损 JSON（不含 undefined）', async () => {
+  const { ctx, registered } = fakeCtx({ noGuard: true, noWebServer: true })
+  plugin.apply(ctx, {})
+  const status = await registered.get('project_docs').execute({ action: 'status' })
+  const roundTrip = JSON.parse(JSON.stringify(status))
+  assert.deepEqual(roundTrip, status, 'status 含 undefined，宿主会报 value is not lossless JSON')
+})
+
 await test('agent/created 监听器收到畸形载荷也不向外抛', async () => {
   const { ctx, handlers } = fakeCtx()
   plugin.apply(ctx, {})

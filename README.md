@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25-hotfix.3-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.3.md)
+[![](https://img.shields.io/badge/version-26.12.25-hotfix.4-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.4.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -80,6 +80,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **机械提醒（26.12.25-hotfix.2）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
 | **分层记忆（26.12.25-hotfix.2）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
 | **命名硬校验与门禁卡片（26.12.25-hotfix.3）** | 发布脚本按 CalVer + 上海时区 + 已有 tag 强校验版本与构建号；`rule` 事实常驻状态卡；项目可保存正则门禁卡片（命令/工具/路径/文本/版本命名），由运行时 guard 执行，AI 可经 `save_gate_card` 增殖门禁 |
+| **status 无损 JSON（26.12.25-hotfix.4）** | 修复 `status.memory_compaction.lastAt` 在无压缩事件时为 `undefined` 导致宿主拒绝工具输出；`status` 返回值必须可无损 JSON 往返 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
