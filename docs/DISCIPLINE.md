@@ -377,6 +377,17 @@
 
 判据：「单测绿不算修好；真实进程里跑一遍原始场景才算。」
 
+### 0.24 宿主兼容层：保底调用必须返回 Cordis 能接受的 effect（26.12.25）
+
+DSH 大版本升级可能重命名或移除宿主服务，插件的直接调用会让 apply 整体失败。`lib/host-compat.js` 把服务读取、工具/路由/提示词注册、事件监听统一收进保底边界，单个能力缺失只降级该能力，并在 `project_docs → status` 的 `host_compat` 里如实记录原因。
+
+1. `safeGet` / `safeCall` / `safeRegisterTool` / `safeRegisterRoute` / `safeSection` / `safeOn` 的失败不冒泡；`safeOn` 返回的 wrapped 函数把 disposer 挂在 `wrapped.dispose`，waterfall 的 `next` 最多兜底调用一次。
+2. **`safeGuard` 必须返回 disposer 函数**：调用点写成 `ctx.effect(() => safeGuard(...), label)`，而 Cordis 的 effect 回调只接受 function / nullish / thenable / iterable；返回 `{ok, dispose}` 会抛 `TypeError: Invalid effect`，真实 Host 的插件 enable 会当场失败。隔离复现与回归测试都锁定这个形状。
+3. `agent/created` 监听器必须由 `safeOn` 包住：宿主 `AgentRegistry.register` 会 await serial `agent/created`，监听器抛错会 reject 整个 agent 创建。
+4. 验收不能只看 mock：必须用真实 Cordis 做最小加载复现，再经隔离验证后由用户重启真实 Host；`status.host_compat` 只报告真实降级，不伪造门禁生效。
+
+判据：「兼容层的返回值形状也是契约；mock 的 effect 校验必须和宿主一致。」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -407,3 +418,4 @@
 | 2026-12-18 | v3.4 | 新增 §0.21 误拦之后（0.8.1）：门禁消息首行 `【nextAction】` 置顶；断路器只认项目消费端源码（读门禁插件源码不计证据 + 一次性警告）；`verify_deliverable` 缺项逐条补法模板 + 可复制调用（`verifyFailureMessage`）；认领自判 `self` 不再误报「还没有任何活跃认领」；`traceExampleCall` / `claimExampleCall` 给出可复制调用；修 `test-version-routes` 固定 200ms 等待的时序抖动；`HOST_BUILD` 升到 `20261218-1`；版本 0.8.1；`npm test` 补挂 5 套漏登记套件（53 套 / 848 项） | 0.8.0 上线后实测：解锁动作埋在长文案末尾、缺证据只说维度不说怎么补、读门禁插件源码被当成消费端 trace；用户要求把「被拦之后怎么恢复」做到不用猜 |
 | 2026-12-22 | v3.5 | 新增 §0.22 认领人记忆跨重启恢复（0.8.4）与 §0.23 日志 `arguments` 为 JSON 字符串（0.8.5）：`claimHistoryOf` / `claimedAgentsFromHistory` 解析字符串参数；`test-claim-restart-084.mjs` 扩到 10 项；`HOST_BUILD` 升到 `20261222-3`；版本 0.8.5 | 0.8.4 重启后真实 Host 仍误拦自己认领内的文件：日志 `tool/call` 的 `arguments` 是 JSON 字符串，修复只在单测对象形状上生效 |
 | 2026-12-17 | v3.3 | 新增 §0.20 可恢复门禁（0.8.0）：风险分级 `lib/risk-policy.js`（hard/soft/read，规则 ID，只看路径/操作/认领）；认领可机读 `paths`；断路器按「Agent×规则×目标」分桶 + `trigger_id` 单步解锁 + curl/wget 只读判定 + 参数校验失败 soft；用户确认持久化 `lib/confirmations.js`；按 `deliverable_type` 验收 `lib/evidence-policy.js`（deck 要 render + 同尺寸对照，`trace_report` 要 trigger_id）；链路提醒收紧；`HOST_BUILD` 升到 `20261217-1`；版本 0.8.0；`npm test` 补挂 grill / script-ration / evidence-policy 三套件（47 套 / 774 项） | 用户试用反馈（m12398）：门禁擅长检查「有没有走流程」、不擅长判断「流程是否在防止眼前的错误」，误拦后没有恢复路径（一次文档查找失败锁整项任务、用户回「继续」仍被拦、PPT 交付物被要 HTTP 状态行）；同时 0.7.0 的 `trace_report` 只要文本里有「文件:行号」就能解锁，证据验收对非部署交付物失真 |
+| 2026-12-25 | v4.1 | 新增 §0.24 宿主兼容层（26.12.25）：`lib/host-compat.js` 统一服务读取、工具/路由/提示词注册与事件监听保底，`status.host_compat` 报告降级；修 `safeGuard` 在 `ctx.effect` 下返回普通对象导致 Cordis `TypeError: Invalid effect`（改为返回 disposer 函数）；修 `safeOn` 缺 `ctx.on` 的 TDZ；新增 `test-host-compat.mjs` 14 项与 `test-host-compat-mount.mjs` 4 项，全量 59 个测试文件通过；`HOST_BUILD` 升到 `20261225-1`；版本 `26.12.25` | DSH 大版本更新需要宿主 API 保底；真实 Host enable 曾因 `Invalid effect` 失败，mock 未覆盖 Cordis 返回值契约 |

@@ -1,0 +1,174 @@
+/**
+ * host-compat mount tests — plugin still loads when host capabilities degrade.
+ *
+ * Simulates a DSH major update that renamed/removed services or changed a
+ * registration method. The plugin must keep its core document tools alive and
+ * report what degraded in `project_docs status.host_compat`.
+ */
+import assert from 'node:assert/strict'
+
+let passed = 0
+let failed = 0
+const failures = []
+
+async function test(name, fn) {
+  try {
+    await fn()
+    passed += 1
+    console.log(`  ok  ${name}`)
+  } catch (error) {
+    failed += 1
+    failures.push({ name, error })
+    console.log(`FAIL  ${name}`)
+    console.log(`      ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
+  }
+}
+
+function fakeCtx(options = {}) {
+  const registered = new Map()
+  const sections = []
+  const routes = []
+  const guards = []
+  const handlers = []
+  const ctx = {
+    effect(fn, label) {
+      const dispose = fn()
+      // Cordis rejects any effect result that is not a function, nullish, or thenable.
+      if (dispose !== undefined && dispose !== null && typeof dispose !== 'function' && typeof dispose?.then !== 'function') {
+        throw new TypeError('Invalid effect')
+      }
+      return () => {
+        if (typeof dispose === 'function') dispose()
+      }
+    },
+    get(service) {
+      if (service === 'sessions' && options.sessionsThrows) throw new Error('sessions service renamed')
+      if (service === 'systemPrompt') {
+        if (options.noSystemPrompt) return undefined
+        return {
+          section(definition) {
+            if (options.sectionThrows) throw new TypeError('section order changed')
+            sections.push(definition)
+            return () => {}
+          },
+          context(definition) {
+            sections.push(definition)
+            return () => {}
+          },
+        }
+      }
+      if (service === 'agents') {
+        return {
+          currentInitiator: () => options.initiator,
+          list: () => options.agentsList ?? [],
+          get: (id) => (options.agentsGet ?? {})[id],
+        }
+      }
+      if (service === 'agentDefaultModel') {
+        return { currentSelection: () => options.selection }
+      }
+      if (service === 'sessions') {
+        return { get: (id) => (options.sessions ?? {})[id] }
+      }
+      return undefined
+    },
+    on(name, fn) {
+      handlers.push({ name, fn })
+      return () => {}
+    },
+    once() {
+      return () => {}
+    },
+    emit() {},
+    tools: {
+      register(tool) {
+        if (options.registerThrowsFor === tool.name) throw new Error(`ToolCompositionError: duplicate ${tool.name}`)
+        registered.set(tool.name, tool)
+        return () => registered.delete(tool.name)
+      },
+      ...(options.noGuard
+        ? {}
+        : {
+            guard(fn) {
+              if (options.guardThrows) throw new Error('tools.guard renamed')
+              guards.push(fn)
+              return () => {}
+            },
+          }),
+      restrict() {
+        return () => {}
+      },
+    },
+    logger: { warn() {}, info() {}, error() {} },
+  }
+  if (!options.noWebServer) {
+    ctx.webServer = {
+      register(route) {
+        if (options.routeThrows) throw new Error('duplicate route')
+        routes.push(route)
+        return () => {}
+      },
+      getOrigin() {
+        return 'http://127.0.0.1:0'
+      },
+    }
+  }
+  return { ctx, registered, sections, routes, guards, handlers }
+}
+
+console.log('test-host-compat-mount.mjs')
+const plugin = await import('../lib/index.js')
+
+await test('宿主缺 webServer/systemPrompt、tools.guard 缺失、kb 注册抛错时 apply 不抛且核心工具仍注册', async () => {
+  const { ctx, registered } = fakeCtx({
+    noWebServer: true,
+    noSystemPrompt: true,
+    noGuard: true,
+    registerThrowsFor: 'kb',
+  })
+  assert.doesNotThrow(() => plugin.apply(ctx, {}))
+  assert.ok(registered.has('project_docs'), 'project_docs 应继续注册')
+  assert.ok(registered.has('project_docs_write'), 'project_docs_write 应继续注册')
+  assert.equal(registered.has('kb'), false, '失败的工具不应被登记')
+})
+
+await test('宿主路由重复、systemPrompt.section 抛错、sessions 获取抛错时 apply 不抛', async () => {
+  const { ctx, registered } = fakeCtx({
+    routeThrows: true,
+    sectionThrows: true,
+    sessionsThrows: true,
+  })
+  assert.doesNotThrow(() => plugin.apply(ctx, {}))
+  assert.ok(registered.has('project_docs'))
+  assert.ok(registered.has('project_docs_write'))
+  assert.ok(registered.has('kb'))
+})
+
+await test('tools.guard 缺失时 status.host_compat 如实标记降级', async () => {
+  const { ctx, registered } = fakeCtx({ noGuard: true, noWebServer: true })
+  plugin.apply(ctx, {})
+  const status = await registered.get('project_docs').execute({ action: 'status' })
+  assert.ok(Array.isArray(status.host_compat), 'status 应包含 host_compat 数组')
+  const guard = status.host_compat.find((item) => item.capability === 'tools.guard')
+  assert.ok(guard, `host_compat 缺 tools.guard：${JSON.stringify(status.host_compat)}`)
+  assert.equal(guard.status, 'degraded')
+  const route = status.host_compat.find((item) => item.capability === 'webServer.register')
+  assert.ok(route, 'host_compat 缺 webServer.register')
+  assert.equal(route.status, 'degraded')
+})
+
+await test('agent/created 监听器收到畸形载荷也不向外抛', async () => {
+  const { ctx, handlers } = fakeCtx()
+  plugin.apply(ctx, {})
+  for (const entry of handlers.filter((item) => item.name === 'agent/created')) {
+    assert.doesNotThrow(() => entry.fn(undefined), 'agent/created 监听器不应因空载荷抛错')
+    assert.doesNotThrow(() => entry.fn({ agent: null }), 'agent/created 监听器不应因空 agent 抛错')
+    assert.doesNotThrow(() => entry.fn({ agent: { id: 'a1' } }), 'agent/created 监听器不应因缺方法抛错')
+  }
+})
+
+console.log(`\n${passed} passed, ${failed} failed`)
+if (failed > 0) {
+  for (const item of failures) console.error(`\n[${item.name}]\n${item.error instanceof Error ? item.error.stack : item.error}`)
+}
+process.exit(failed > 0 ? 1 : 0)

@@ -157,7 +157,7 @@ await test('确认记录只来自 agent/pre-step 的用户消息事件（LLM 无
   const end = indexSource.indexOf("'project-docs: confirmation observe'")
   assert.ok(start > 0 && end > start, '找不到确认观察块')
   const block = indexSource.slice(start, end)
-  assert.ok(block.includes("ctx.on('agent/pre-step'"), '观察点必须是 agent/pre-step')
+  assert.ok(block.includes("onHost('agent/pre-step'") || block.includes("ctx.on('agent/pre-step'"), '观察点必须是 agent/pre-step')
   assert.ok(block.includes('recordConfirmation({'), '确认记录必须在观察块内写入')
   assert.ok(block.includes('isConfirmingText(text)'), '必须过短确认判定')
   assert.ok(block.includes('hasPlanSummary('), '必须过方案摘要判定')

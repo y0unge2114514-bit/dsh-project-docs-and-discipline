@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-0.8.5-4D6BFE?style=flat-square)](docs/RELEASE-0.8.5.md)
+[![](https://img.shields.io/badge/version-26.12.25-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -75,10 +75,11 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **可恢复门禁（0.8.0）** | 每条拦截带规则 ID 与**单步恢复路径**（误拦 ≤1 步解锁）；按交付类型验收（deck 要渲染 + 同尺寸对照）；断路器按 Agent × 规则 × 目标分桶；认领风险分 soft / hard；用户确认持久化 |
 | **跨会话协作** | 会话身份标签、读游标、跨会话消息投递、接手摘要 |
 | **流程检查（26.12.23）** | `flow_status` 一次只读调用汇总：认领（含 `expires_at` / 剩余分钟 / 15 分钟内临期标记）、最近验证证据的**本地文件 md5 漂移**（fresh / stale / missing / unverifiable）、可选 Team 任务快照；并给出 `next_actions` |
+| **宿主兼容层（26.12.25）** | 所有宿主服务读取、工具/路由/提示词注册、事件监听都经过 `lib/host-compat.js`：单个能力缺失或抛错只降级该能力，核心文档工具仍可用；`status.host_compat` 列出能力状态与原因 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（57 个测试文件） |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（59 个测试文件） |
 
 ## 两个工具
 
@@ -86,7 +87,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 | action | 作用 |
 | --- | --- |
-| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建；`build_relation` 给出方向：`match` / `host-ahead`（Host 比界面新，只改 Host 时正常）/ `client-ahead`（界面新、Host 是旧进程，需重启）/ `unknown`（缺值） |
+| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建；`build_relation` 给出方向：`match` / `host-ahead`（Host 比界面新，只改 Host 时正常）/ `client-ahead`（界面新、Host 是旧进程，需重启）/ `unknown`（缺值）；`host_compat` 列出宿主能力降级诊断 |
 | `list_projects` | 全部项目：文档数、活跃认领数 |
 | `list_docs` | 一个项目的全部文档（项目文档 → 合作文档 → 凭证区） |
 | `read_doc` | 读一份文档，返回 `base_hash`（覆盖写时必带）；同时报告该项目活跃认领 |
@@ -302,6 +303,17 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 **脚本配给**：两个脚本相似度 ≥0.85 且只差常量 → 拒绝；同会话第 3 个脚本 → 拒绝；确实不能参数合并时在文件里写 `# no-param-merge: <理由>`。
 
+## 宿主兼容层（26.12.25）
+
+DSH 大版本更新可能改名或移除宿主服务、改变注册签名，或让监听器抛错。`lib/host-compat.js` 把插件与宿主的所有边界收口成保底调用：
+
+- `safeGet`：读取 `ctx.get(name)` 失败、返回空或校验不通过时只记诊断，不抛错。
+- `safeRegisterTool` / `safeGuard` / `safeRegisterRoute` / `safeSection`：注册失败只失去对应工具、门禁、面板路由或提示词段落。
+- `safeOn`：普通事件监听器抛错被吞掉；waterfall 监听器在尚未调用 `next` 时兜底调用一次，已调用则不重复。
+- 诊断按能力去重、最多保留 50 条，通过 `project_docs status` 的 `host_compat` 字段查看；日志同时输出 `[project-docs] host capability <name> degraded: <reason>`。
+
+门禁判定规则本身未改动；兼容层只决定宿主调用失败时是否降级，不改变规则命中后的允许/拒绝结论。
+
 ## 常见坑
 
 | 现象 | 原因 / 做法 |
@@ -321,7 +333,7 @@ kb({ action: "record_change", key: "cache.media.disk",
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 57 个测试文件（含 flow-status 18 项）
+npm test           # 59 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 4 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -408,10 +420,11 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   bundle-integrity.js  打包完整性
   claims-guard.js      认领归属判定
   behaviour-guards.js  行为门禁（0.5.0+）
+  host-compat.js       宿主兼容层（26.12.25）：能力探测、注册保底、事件监听兜底与诊断
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  57 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  59 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 
