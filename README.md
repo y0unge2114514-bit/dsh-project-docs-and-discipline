@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25-hotfix.2-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.2.md)
+[![](https://img.shields.io/badge/version-26.12.25-hotfix.3-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.3.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -79,6 +79,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **防失忆定位（26.12.25-hotfix.1）** | 显式配置过 `storeDir` 就写入稳定指针 `~/.dsh/project-docs-store.json`；若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status` 的 `store_source` 标明 `config` / `pointer` / `default` |
 | **机械提醒（26.12.25-hotfix.2）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
 | **分层记忆（26.12.25-hotfix.2）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
+| **命名硬校验与门禁卡片（26.12.25-hotfix.3）** | 发布脚本按 CalVer + 上海时区 + 已有 tag 强校验版本与构建号；`rule` 事实常驻状态卡；项目可保存正则门禁卡片（命令/工具/路径/文本/版本命名），由运行时 guard 执行，AI 可经 `save_gate_card` 增殖门禁 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
@@ -353,12 +354,15 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 | 端口 / 隧道 / 配额对不上 | 先 `kb view`，再回看项目文档；两者不一致报人类裁定 |
 | 徽标 / 链接不显示 | 徽标服务在公网可见；私有库或内网镜像可能拉不到 Shields |
 
-## 分层记忆：事实账本、状态卡与压缩观测（26.12.25-hotfix.2）
+## 分层记忆、命名硬校验与门禁卡片（26.12.25-hotfix.3）
 
-- `remember`：向 `projects/<id>/memory/facts.jsonl` 追加事实；`memory_kind` 支持 `constraint / preference / decision / fact / blocker / todo / artifact / state`；`source_refs` 记录原始消息或文件；`supersedes` 指向旧事实，旧事实保留可追溯但不再 active。
+- `remember`：向 `projects/<id>/memory/facts.jsonl` 追加事实；`memory_kind` 支持 `rule / constraint / preference / decision / fact / blocker / todo / artifact / state`；`rule` 优先级最高，会常驻状态卡；`source_refs` 记录原始消息或文件；`supersedes` 指向旧事实，旧事实保留可追溯但不再 active。
 - `recall`：按 `query` / `memory_kind` 召回，默认排除 superseded；零命中明确提示「没有命中」；有 `source_refs` 时返回 `ref_hint`，提示用 `decompress` / `search_context` 或读文件。
 - 状态卡：`supervisorText` 在模型指纹之前按当前绑定项目注入 `【状态卡 · L3】`，只取 active 事实，结合最近用户消息与 cwd 排序，默认最多 1800 字符 / 10 条；`memoryCard:false` 关闭。
 - 压缩观测：监听宿主 `compaction/start|summary|end|prune`，记录到 `<storeDir>/.memory-compaction.jsonl`，`status.memory_compaction` 汇总；`memoryObserve:false` 关闭。
+- 命名硬校验：`scripts/release.mjs` 默认调用 `validateVersionNaming`：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续）；`HOST_BUILD` / `CLIENT_BUILD` 必须同为 `YYYYMMDD-(N+1)`。校验不通过时拒绝发布并逐项列出原因。
+- 门禁卡片：`save_gate_card` / `remove_gate_card` / `list_gate_cards` 管理 `projects/<id>/memory/gates.json`；卡片支持 `command-regex`（仅 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming`；同一张卡对同一 agent 最多拦 2 次，`gateCards:false` 关闭。
+- 命名规范卡片：保存 `check: "version-naming"` 的卡片时，同时把命名规则写入 L1 `rule` 事实；发布脚本会加载该项目卡片一起校验。规则事实把「每次发布前要检查什么」变成可检索、可常驻的 L1 记录，而不是只靠模型记忆。
 
 ## 自检与发布
 
@@ -402,6 +406,7 @@ npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别�
 | `mechanicalReminder` | `true` | 环境事实与动作前机械提醒；`false` 或 `{ enabled: false }` 关闭 |
 | `memoryCard` | `true` | 在系统提示尾部注入 L3 状态卡；`false` 关闭 |
 | `memoryObserve` | `true` | 记录宿主压缩事件到 `.memory-compaction.jsonl`；`false` 关闭 |
+| `gateCards` | `true` | 执行项目 `memory/gates.json` 中的正则门禁卡片；`false` 关闭 |
 | `longCommandGuard` | `true` | 超过 30 秒的前台命令打回一次，要求 `run_in_background` 或 `timeoutMs: 30000` |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组） |
 | `repeatReadGuard` | `true` | 同一文件没变又被重读时打回 |
@@ -462,10 +467,12 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   memory-recall.js     L4 主动召回（26.12.25-hotfix.2）：查询过滤与 source ref 提示
   context-card.js      L3 状态卡（26.12.25-hotfix.2）：按 active 事实与 hints 渲染、预算裁剪
   memory-observer.js   压缩观测（26.12.25-hotfix.2）：宿主 compaction 事件落盘与摘要
+  naming-policy.js     命名硬校验（26.12.25-hotfix.3）：CalVer、同日 hotfix 序号与构建号一致性
+  gate-cards.js        门禁卡片（26.12.25-hotfix.3）：正则卡片存取与运行时评估
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  62 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  64 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

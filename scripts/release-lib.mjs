@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { REPOSITORY } from '../lib/self-update.js'
+import { validateVersionNaming, namingFailureMessage } from '../lib/naming-policy.js'
+import { evaluateVersionNamingCards, loadGateCards } from '../lib/gate-cards.js'
+import { resolveStoreDir } from '../lib/store-locator.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -83,6 +86,8 @@ export function parseArgs(argv = []) {
     root: '',
     pat: '',
     remote: '',
+    storeDir: '',
+    project: '',
   }
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -120,6 +125,16 @@ export function parseArgs(argv = []) {
       index += 1
       continue
     }
+    if (arg === '--store-dir' && next !== undefined) {
+      options.storeDir = String(next)
+      index += 1
+      continue
+    }
+    if (arg === '--project' && next !== undefined) {
+      options.project = String(next)
+      index += 1
+      continue
+    }
   }
 
   if (options.dryRun === null) options.dryRun = true
@@ -154,6 +169,68 @@ export async function readVersion(root, readFileFn = defaultReadFile) {
     throw new Error('package.json 缺少 version 字段，无法确定要发布的版本')
   }
   return parsed.version
+}
+
+export async function readBuildConstants(root, readFileFn = defaultReadFile) {
+  const pick = async (relative, name) => {
+    try {
+      const text = await readFileFn(path.join(root, relative))
+      const match = new RegExp(`${name}\\s*=\\s*['"]([^'"]+)['"]`).exec(String(text))
+      return match ? match[1] : ''
+    } catch {
+      return ''
+    }
+  }
+  return {
+    hostBuild: await pick('lib/build-info.js', 'HOST_BUILD'),
+    clientBuild: await pick('lib/client.js', 'CLIENT_BUILD'),
+  }
+}
+
+/**
+ * 发布前命名硬校验：CalVer 日期、同日 hotfix 序号、构建号，以及项目里
+ * `version-naming` 卡片。返回结构化错误，调用方只负责打印与非零退出。
+ */
+export async function checkReleaseNaming({
+  root = PLUGIN_ROOT,
+  version = '',
+  hostBuild = '',
+  clientBuild = '',
+  readFileFn = defaultReadFile,
+  runFn = defaultRun,
+  now = new Date(),
+  storeDir = '',
+  projectId = '',
+} = {}) {
+  const builds = hostBuild || clientBuild ? { hostBuild, clientBuild } : await readBuildConstants(root, readFileFn)
+  const tags = await runFn('git', ['tag', '--list', 'v*'], { cwd: root })
+  if (!tags.ok) {
+    return {
+      ok: false,
+      errors: ['tag_list_failed'],
+      message: `无法读取本地 tag 列表，不能确认同日 hotfix 序号：${String(tags.stderr ?? '').trim()}`,
+      naming: null,
+      cards: null,
+    }
+  }
+  const existingVersions = String(tags.stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^v/, ''))
+    .filter(Boolean)
+  const input = { version, hostBuild: builds.hostBuild, clientBuild: builds.clientBuild, existingVersions, now }
+  const naming = validateVersionNaming(input)
+  if (!naming.ok) {
+    return { ok: false, errors: naming.errors, message: namingFailureMessage(naming), naming, cards: null }
+  }
+  let cards = null
+  if (storeDir && projectId) {
+    const list = await loadGateCards(storeDir, projectId)
+    cards = evaluateVersionNamingCards(list, input)
+    if (!cards.ok) {
+      return { ok: false, errors: ['gate_card_version_naming'], message: cards.message, naming, cards }
+    }
+  }
+  return { ok: true, errors: [], message: '', naming, cards }
 }
 
 /* ------------------------------------------------------------ Release payload */
@@ -383,11 +460,37 @@ export async function release(options = {}) {
     readFileFn = defaultReadFile,
     runFn = defaultRun,
     log = () => {},
+    enforceVersionPolicy = false,
+    now = new Date(),
+    storeDir = '',
+    projectId = '',
   } = options
 
   const resolvedVersion = version || (await readVersion(root, readFileFn))
   const tag = resolvedVersion.startsWith('v') ? resolvedVersion : `v${resolvedVersion}`
   const plan = buildPlan({ version: resolvedVersion, tag, remote, root })
+
+  if (enforceVersionPolicy) {
+    const effectiveStore = storeDir || (await resolveStoreDir({}, {})).storeDir
+    const naming = await checkReleaseNaming({
+      root,
+      version: resolvedVersion,
+      readFileFn,
+      runFn,
+      now,
+      storeDir: effectiveStore,
+      projectId: projectId || path.basename(root),
+    })
+    if (!naming.ok) {
+      return {
+        ok: false,
+        dryRun,
+        error: 'version_naming',
+        naming,
+        hint: naming.message,
+      }
+    }
+  }
 
   if (dryRun) {
     for (const step of plan) log(`  · ${step.title}`)

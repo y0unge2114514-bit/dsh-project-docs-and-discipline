@@ -415,13 +415,26 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 压缩会丢细节，但「决定、约束、待办、事实来源」不应该只存在于模型写的一次性摘要里。
 
-1. L1 事实账本：`lib/memory-ledger.js` 在 `projects/<id>/memory/facts.jsonl` 追加事实，支持 `constraint / preference / decision / fact / blocker / todo / artifact / state` 八类；相同 active 事实不重复追加；`supersedes` 形成可追溯链，旧事实保留但不再 active；`source_refs` 指向原始消息或文件。
+1. L1 事实账本：`lib/memory-ledger.js` 在 `projects/<id>/memory/facts.jsonl` 追加事实，支持 `rule / constraint / preference / decision / fact / blocker / todo / artifact / state` 九类；`rule` 优先级最高并常驻状态卡；相同 active 事实不重复追加；`supersedes` 形成可追溯链，旧事实保留但不再 active；`source_refs` 指向原始消息或文件。
 2. L4 主动召回：`project_docs → action:"recall"` 按 `query` / `memory_kind` 召回，默认排除 superseded；零命中明确说「没有命中」；有 `source_refs` 时给出 `ref_hint`，提示用 `decompress` / `search_context` 或读文件。
 3. L3 状态卡：`lib/context-card.js` 只取 active 事实，按最近用户消息、cwd 等 hints 排序，输出 `【状态卡 · L3】`，默认最多 1800 字符 / 10 条；由 `supervisorText` 在模型指纹之前注入，绑定项目后才出现。
 4. 压缩观测：`lib/memory-observer.js` 监听宿主 `compaction/start|summary|end|prune`，写入 `<storeDir>/.memory-compaction.jsonl`，`status.memory_compaction` 汇总；`memoryCard:false` / `memoryObserve:false` 可分别关闭。
 5. `test-memory-layers.mjs` 12 项、`test-host-compat-mount.mjs` 扩到 9 项锁定账本、召回、状态卡与压缩观测契约。
 
 判据：「摘要可以丢，账本不能丢；关键事实要有稳定 ID、来源与失效链。」
+
+### 0.28 命名硬校验与门禁卡片（26.12.25-hotfix.3）
+
+遗忘无法被一次性封锁，但可以把已踩过的坑变成可增殖的门禁卡片。
+
+1. 命名硬校验：`lib/naming-policy.js` 按 Asia/Shanghai 当天日期校验 CalVer：首版 `YY.MM.DD`，同日后续 `-hotfix.N`（N 从 1 连续，不补断档）；`HOST_BUILD` / `CLIENT_BUILD` 必须同为 `YYYYMMDD-(N+1)`。`scripts/release.mjs` 默认启用 `enforceVersionPolicy`，结合 `git tag --list 'v*'` 拒绝错日期、错序号、重复版本与构建号不匹配，并逐项列出原因。
+2. 命名规则进入 L1：`NAMING_FACT`（`memory_kind: "rule"`）把版本规则与来源写入项目事实账本；`rule` 类型优先级最高，随 L3 状态卡自动注入。
+3. 门禁卡片：`lib/gate-cards.js` 管理 `projects/<id>/memory/gates.json`，支持 `command-regex`（只对 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming` 五种检查；卡片包含 `id/title/check/pattern/flags/message/enabled/sourceRefs`，按 id upsert，原子写。
+4. 运行时执行：`project_docs_write` 新增 `save_gate_card` / `remove_gate_card`，`project_docs` 新增 `list_gate_cards`；`lib/index.js` 注册 `safeGuard('gate cards', ...)`，同一张卡对同一 agent 最多拦 2 次，豁免卡片管理动作；`gateCards:false` 关闭。
+5. 保存 `check:"version-naming"` 卡片时同时写入 `NAMING_FACT`；发布脚本会加载该项目卡片并调用 `evaluateVersionNamingCards` 一起校验。
+6. `test-naming-policy.mjs` 10 项、`test-gate-cards.mjs` 6 项、`test-host-compat-mount.mjs` 扩到 10 项锁定版本规则、卡片评估与运行时拦截。
+
+判据：「规则写进账本、门禁做成卡片、发布前硬校验；不追求一次封死，靠可增殖的门禁逼近。」
 
 ## 版本记录
 
@@ -458,3 +471,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.3 | 新增 §0.26 机械提醒（原误标 `26.12.26`，已作废；内容并入 `26.12.25-hotfix.2`）：`lib/environment-facts.js` 与 `lib/mechanical-reminder.js`；`status.environment_facts` 暴露凭据/git/profile 事实；GitHub 401/403 给候选令牌提示；重启 Host 或写 `cordis.patch.yml` 前要求 profile 备份与隔离 worktree；发布脚本支持 `GITHUB_TOKEN_FILE` 与 classic 令牌回退；新增 `test-mechanical-reminder.mjs` 9 项、mount 扩到 8 项，全量 61 个测试文件通过；原误标构建 `20261226-1` 已作废 | 用户指出 classic PAT 早已存在却被漏掉、隔离环境也忘记建立——这类环境事实需要机械扫描与动作前提醒，不能靠记忆 |
 | 2026-12-25 | v4.4 | 新增 §0.27 分层记忆最小闭环（`26.12.25-hotfix.2`）：`lib/memory-ledger.js` L1 事实账本与 supersede 链、`lib/memory-recall.js` L4 召回、`lib/context-card.js` L3 状态卡、`lib/memory-observer.js` 压缩事件观测；`project_docs` 新增 `remember` / `recall`，`status.memory_compaction` 汇总宿主压缩事件；新增 `test-memory-layers.mjs` 12 项、mount 扩到 9 项，全量 62 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-3`；原误标版本 `26.12.27` / 构建 `20261227-1` 已作废 | 用户指出机械提醒仍是头痛医头，要求从根上解决压缩引起的大规模失忆；先把关键事实从一次性摘要里拿出来，变成可追溯、可召回、可失效的账本 |
 | 2026-12-25 | v4.5 | 纠正版本命名：`26.12.26` 与 `26.12.27` 均为错误日期，已作废；本次统一发布为 `26.12.25-hotfix.2`（构建 `20261225-3`）；旧 tag `v26.12.26`、`v26.12.27` 保留为历史并标注作废 | 用户指出版本号跳到 27 号，违反 CalVer `YY.MM.DD` + 同日 `-hotfix.N` 规范 |
+| 2026-12-25 | v4.6 | 新增 §0.28 命名硬校验与门禁卡片（`26.12.25-hotfix.3`）：`lib/naming-policy.js` 校验 CalVer/上海时区/同日 hotfix 序号/构建号一致性；`scripts/release.mjs` 默认强制校验并加载项目版本命名卡片；`lib/gate-cards.js` 支持五类正则门禁卡片，`save_gate_card` / `remove_gate_card` / `list_gate_cards` 可管理，运行时 `safeGuard('gate cards')` 执行；`rule` 事实常驻状态卡；新增 `test-naming-policy.mjs` 10 项、`test-gate-cards.mjs` 6 项、mount 扩到 10 项，全量 64 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-4` | 用户指出上次只改了版本号、没有阻止同类命名错误再发生；要求把规范做成可检索的规则事实与可增殖的门禁卡片 |

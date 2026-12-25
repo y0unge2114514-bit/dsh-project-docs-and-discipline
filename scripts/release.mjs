@@ -25,6 +25,8 @@ const HELP = `
   --version <x.y.z> 覆盖要发布的版本号（默认读 package.json）
   --root <dir>      插件仓库根目录（默认脚本所在仓库）
   --remote <url>    git 远端（默认指向本插件仓库 ${REPOSITORY}）
+  --store-dir <dir> 文档库目录（用于读取 version-naming 门禁卡片；默认自动定位）
+  --project <id>    项目 id（用于读取门禁卡片；默认取仓库目录名）
   --help, -h        显示这段说明
 
 环境变量：
@@ -34,7 +36,8 @@ const HELP = `
                     ~/.dsh/secrets/github.token、githubclassic.token
 
 发布前会自动检查：
-  工作区必须干净 · 远端不能已有同名 tag · Release 正文必须是字符串
+  版本号必须符合 CalVer 与同日 hotfix 规则 · HOST_BUILD/CLIENT_BUILD 必须匹配
+  · 项目 version-naming 门禁卡片 · 工作区必须干净 · 远端不能已有同名 tag · Release 正文必须是字符串
 `.trim()
 
 const options = parseArgs(process.argv.slice(2))
@@ -79,9 +82,12 @@ const result = await release({
   pat: token,
   remote: options.remote || undefined,
   log: (line) => console.log(line),
+  enforceVersionPolicy: true,
+  storeDir: options.storeDir || '',
+  projectId: options.project || '',
 })
 
-if (result.dryRun) {
+if (result.dryRun && result.ok) {
   console.log(`\n计划（版本 ${result.version}，tag ${result.tag}）：`)
   for (const step of result.plan) {
     console.log(`  · ${step.title}`)
@@ -94,6 +100,9 @@ if (result.dryRun) {
 if (!result.ok) {
   console.error(`\n发布失败：${result.error}`)
   if (result.hint) console.error(`  ${result.hint}`)
+  if (result.naming && Array.isArray(result.naming.errors) && result.naming.errors.length > 0) {
+    console.error(`  命名校验错误：${result.naming.errors.join(', ')}`)
+  }
   if (Array.isArray(result.dirty) && result.dirty.length > 0) {
     console.error('  未提交的改动：')
     for (const file of result.dirty) console.error(`    ${file}`)

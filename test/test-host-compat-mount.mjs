@@ -275,6 +275,55 @@ await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 st
   }
 })
 
+await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多拦两次', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-gates-'))
+  try {
+    const storeDir = path.join(root, 'store')
+    await store.createProject(storeDir, { id: 'demo', title: 'Demo', seed: false })
+    const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'a1' } })
+    plugin.apply(ctx, { storeDir })
+    await registered.get('project_docs_write').execute({ action: 'bind_project', project: 'demo' })
+    const saved = await registered.get('project_docs_write').execute({
+      action: 'save_gate_card',
+      project: 'demo',
+      gate_id: 'no-tag',
+      gate_title: '不要手写 tag',
+      gate_check: 'command-regex',
+      gate_pattern: 'git\\s+tag',
+      gate_message: '发布由脚本统一打 tag',
+    })
+    assert.equal(saved.action, 'save_gate_card')
+    assert.equal(saved.card.id, 'no-tag')
+    const listed = await registered.get('project_docs').execute({ action: 'list_gate_cards', project: 'demo' })
+    assert.equal(listed.cards.length, 1)
+    const execution = { name: 'pwsh', arguments: { command: 'git tag --list' }, agent: { id: 'a1' } }
+    let hit
+    let gateGuard
+    for (const guard of guards) {
+      let decision
+      try {
+        decision = guard(execution)
+      } catch {
+        decision = undefined
+      }
+      if (typeof decision === 'string' && decision.includes('门禁卡片')) {
+        hit = decision
+        gateGuard = guard
+        break
+      }
+    }
+    assert.ok(hit, '应有一条 gate cards guard 命中')
+    assert.match(hit, /no-tag/)
+    const second = gateGuard(execution)
+    assert.equal(typeof second, 'string')
+    assert.equal(gateGuard(execution), undefined, '同一张卡第三次应放行，避免永久锁死')
+    const removed = await registered.get('project_docs_write').execute({ action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' })
+    assert.equal(removed.removed, true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const item of failures) console.error(`\n[${item.name}]\n${item.error instanceof Error ? item.error.stack : item.error}`)
