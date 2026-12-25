@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25-hotfix.4-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.4.md)
+[![](https://img.shields.io/badge/version-26.12.25-hotfix.5-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.5.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -81,6 +81,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **分层记忆（26.12.25-hotfix.2）** | `remember` 写 L1 事实账本（支持 `supersedes` 链与 `source_refs`）、`recall` 按查询/类型召回；`supervisorText` 尾部自动注入 L3 状态卡；`status.memory_compaction` 汇总压缩事件 |
 | **命名硬校验与门禁卡片（26.12.25-hotfix.3）** | 发布脚本按 CalVer + 上海时区 + 已有 tag 强校验版本与构建号；`rule` 事实常驻状态卡；项目可保存正则门禁卡片（命令/工具/路径/文本/版本命名），由运行时 guard 执行，AI 可经 `save_gate_card` 增殖门禁 |
 | **status 无损 JSON（26.12.25-hotfix.4）** | 修复 `status.memory_compaction.lastAt` 在无压缩事件时为 `undefined` 导致宿主拒绝工具输出；`status` 返回值必须可无损 JSON 往返 |
+| **环境事实路径修复（26.12.25-hotfix.5）** | Host 未导出 `DSH_HOME` 时回落到 `~/.dsh`（凭据 `~/.dsh/secrets`、profile `~/.dsh/profiles/desktop`）；`status.environment_facts.cwd` 优先使用当前会话绑定目录，不再显示 Host 进程目录 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
@@ -333,7 +334,7 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 
 上下文会忘，磁盘不会。这一层把「上一轮明明查过、下一轮却忘了」的环境事实变成可机械复核的检查：
 
-- `project_docs → status` 的 `environment_facts` 实时返回三块事实：`secrets`（`~/.dsh/secrets` 下的文件名、字节数、令牌类型与时间，**不读取也不回显令牌正文**）、`git`（当前分支、HEAD、是否 linked worktree、是否有未提交改动）、`profile`（`cordis.patch.yml` 的字节数/行数与同目录 `*.bak*` 备份清单）。
+- `project_docs → status` 的 `environment_facts` 实时返回三块事实：`secrets`（`~/.dsh/secrets` 下的文件名、字节数、令牌类型与时间，**不读取也不回显令牌正文**）、`git`（当前会话绑定目录所在分支、HEAD、是否 linked worktree、是否有未提交改动）、`profile`（`~/.dsh/profiles/desktop/cordis.patch.yml` 的字节数/行数与同目录 `*.bak*` 备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
 - **凭据提醒**：`tools/result` 观察到 GitHub 401/403 且上下文是令牌/PR 时，给当前 Agent 发一条 `【nextAction】`，列出可用候选文件与 `GITHUB_TOKEN_FILE=<路径>` 的用法；只提示，不静默换更高权限的凭据。
 - **隔离提醒**：重启 Host（`Stop-Process`/`taskkill`/`pkill`/`dsh-restart.ps1`/host-recovery restore）或写 `cordis.patch.yml` 前，若当前是主工作树或没有 ≥1024 B 的 profile 备份，门禁拦下并给出三步做法（建隔离 worktree、复制 profile 备份、隔离后重试）。
 - 发布脚本同样读取同一组候选令牌：`GITHUB_TOKEN_FILE` 环境变量优先，其次 `~/.dsh/secrets/github.token`，再回退 `~/.dsh/secrets/githubclassic.token`；提示只给文件名与类型，不输出正文。

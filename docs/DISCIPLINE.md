@@ -442,6 +442,13 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 2. 聚合结果的「无值」用 `null` 或省略字段表达：`summarizeCompactionEvents` 的 `lastAt` 在无事件时返回 `null`；`status` 的 `memory_compaction` 兜底 `null`。
 3. `test-host-compat-mount.mjs` 的「status 返回值是无损 JSON（不含 undefined）」用 `JSON.parse(JSON.stringify(status))` 与 `deepEqual` 锁定。
 
+### 0.30 环境事实必须从真实用户路径与会话目录读取（26.12.25-hotfix.5）
+
+1. Host 进程通常不导出 `DSH_HOME`，且 `process.cwd()` 是 profile 目录；不能把 `os.homedir()` 直接当 DSH home，也不能把 Host 进程目录当会话工作目录。
+2. `lib/environment-facts.js` 的 `dshHomeOf` 在缺 `DSH_HOME` 时回落到 `~/.dsh`：凭据目录 `~/.dsh/secrets`，profile 目录 `~/.dsh/profiles/desktop`。
+3. `status.environment_facts.cwd` 优先取当前 agent 的 `bindings.json` 记录；机械提醒 guard 同样按 `execution.agent.id` 取绑定目录。
+4. 回归：`test-mechanical-reminder.mjs` 新增「未设置 DSH_HOME 时回落到 ~/.dsh」；`test-host-compat-mount.mjs` 新增「status.environment_facts.cwd 优先使用当前会话绑定的项目目录」。
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -479,3 +486,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.5 | 纠正版本命名：`26.12.26` 与 `26.12.27` 均为错误日期，已作废；本次统一发布为 `26.12.25-hotfix.2`（构建 `20261225-3`）；旧 tag `v26.12.26`、`v26.12.27` 保留为历史并标注作废 | 用户指出版本号跳到 27 号，违反 CalVer `YY.MM.DD` + 同日 `-hotfix.N` 规范 |
 | 2026-12-25 | v4.6 | 新增 §0.28 命名硬校验与门禁卡片（`26.12.25-hotfix.3`）：`lib/naming-policy.js` 校验 CalVer/上海时区/同日 hotfix 序号/构建号一致性；`scripts/release.mjs` 默认强制校验并加载项目版本命名卡片；`lib/gate-cards.js` 支持五类正则门禁卡片，`save_gate_card` / `remove_gate_card` / `list_gate_cards` 可管理，运行时 `safeGuard('gate cards')` 执行；`rule` 事实常驻状态卡；新增 `test-naming-policy.mjs` 10 项、`test-gate-cards.mjs` 6 项、mount 扩到 10 项，全量 64 个测试文件通过；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-4` | 用户指出上次只改了版本号、没有阻止同类命名错误再发生；要求把规范做成可检索的规则事实与可增殖的门禁卡片 |
 | 2026-12-25 | v4.7 | 新增 §0.29 status 无损 JSON（`26.12.25-hotfix.4`）：`lib/memory-observer.js` 的 `lastAt` 无事件时返回 `null`，`status.memory_compaction` 兜底 `null`；`test-host-compat-mount.mjs` 新增 JSON 往返断言（11 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-5` | 真实 Host 20261225-4 实测 `project_docs status` 报 `value is not lossless JSON`（`lastAt: undefined`） |
+| 2026-12-25 | v4.8 | 新增 §0.30 环境事实路径修复（`26.12.25-hotfix.5`）：`dshHomeOf` 缺 `DSH_HOME` 时回落 `~/.dsh`；`status.environment_facts.cwd` 与机械提醒 guard 使用会话绑定目录；新增 2 项测试（mechanical 10 项、mount 12 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-6` | 真实 Host 20261225-5 验收发现 `environment_facts` 显示用户主目录下的 `secrets`、profile patch `exists:false` 且 cwd 为 Host 进程目录 |

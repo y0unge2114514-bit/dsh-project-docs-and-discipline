@@ -212,6 +212,29 @@ await test('collectEnvironmentFacts 一次返回 secrets / git / profile 事实'
   }
 })
 
+await test('collectEnvironmentFacts 未设置 DSH_HOME 时回落到 ~/.dsh', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mech-env-home-'))
+  try {
+    const home = path.join(root, 'home')
+    const dshHome = path.join(home, '.dsh')
+    const secrets = path.join(dshHome, 'secrets')
+    const profile = path.join(dshHome, 'profiles', 'desktop')
+    const cwd = path.join(root, 'cwd')
+    mkdirSync(secrets, { recursive: true })
+    mkdirSync(profile, { recursive: true })
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(path.join(secrets, 'github.token'), 'github_pat_demo', 'utf8')
+    writeFileSync(path.join(profile, 'cordis.patch.yml'), 'a: 1\n', 'utf8')
+    const facts = collectEnvironmentFacts({ cwd, env: {}, homeDirectory: home })
+    assert.equal(facts.secrets.dir, secrets)
+    assert.equal(facts.secrets.files.length, 1)
+    assert.equal(facts.profile.dir, profile)
+    assert.equal(facts.profile.patch.exists, true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const item of failures) console.error(`\n[${item.name}]\n${item.error instanceof Error ? item.error.stack : item.error}`)

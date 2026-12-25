@@ -332,6 +332,27 @@ await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多�
   }
 })
 
+await test('status.environment_facts.cwd 优先使用当前会话绑定的项目目录', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-env-cwd-'))
+  try {
+    const storeDir = path.join(root, 'store')
+    const projectCwd = path.join(root, 'project')
+    mkdirSync(storeDir, { recursive: true })
+    mkdirSync(projectCwd, { recursive: true })
+    writeFileSync(
+      path.join(storeDir, 'bindings.json'),
+      JSON.stringify({ a1: { projectId: 'demo', cwd: projectCwd, at: new Date().toISOString() } }),
+      'utf8',
+    )
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'a1' } })
+    plugin.apply(ctx, { storeDir })
+    const status = await registered.get('project_docs').execute({ action: 'status' })
+    assert.equal(status.environment_facts.cwd, projectCwd)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const item of failures) console.error(`\n[${item.name}]\n${item.error instanceof Error ? item.error.stack : item.error}`)
