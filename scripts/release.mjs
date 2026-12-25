@@ -13,7 +13,7 @@
 //   - 任何一步失败立刻停，并把已执行的步骤打出来，方便判断停在哪。
 import fs from 'node:fs'
 import os from 'node:os'
-import { pickToken, release, parseArgs, PLUGIN_ROOT, REPOSITORY, tokenFilePath } from './release-lib.mjs'
+import { pickToken, release, parseArgs, PLUGIN_ROOT, REPOSITORY, tokenCandidates } from './release-lib.mjs'
 
 const HELP = `
 用法：node scripts/release.mjs [选项]
@@ -30,6 +30,8 @@ const HELP = `
 环境变量：
   GITHUB_TOKEN      fine-grained PAT，需要 Contents: Read and write
                     （93 位；只读 token 会在 push 时被 GitHub 拒绝）
+  GITHUB_TOKEN_FILE 显式指定令牌文件；未设置时依次尝试
+                    ~/.dsh/secrets/github.token、githubclassic.token
 
 发布前会自动检查：
   工作区必须干净 · 远端不能已有同名 tag · Release 正文必须是字符串
@@ -43,19 +45,25 @@ if (options.help) {
 }
 
 const root = options.root || PLUGIN_ROOT
-// Token 来源：环境变量优先，其次令牌文件（换密钥不必把密钥贴进对话、进上下文）。
-const tokenFile = tokenFilePath({ env: process.env, homeDirectory: os.homedir() })
+// Token 来源：环境变量优先，其次 GITHUB_TOKEN_FILE，再依次尝试默认 fine-grained 与 classic 文件。
+const tokenFiles = tokenCandidates({ env: process.env, homeDirectory: os.homedir() })
 let tokenFileText = ''
-try {
-  if (tokenFile !== '') tokenFileText = fs.readFileSync(tokenFile, 'utf8')
-} catch {
-  tokenFileText = ''
+for (const candidate of tokenFiles) {
+  try {
+    const text = fs.readFileSync(candidate, 'utf8')
+    if (text.trim() !== '') {
+      tokenFileText = text
+      break
+    }
+  } catch {
+    /* 尝试下一个候选文件 */
+  }
 }
 const tokenPick = pickToken({ envToken: process.env.GITHUB_TOKEN || '', fileText: tokenFileText })
 const token = tokenPick.value
 
 if (!options.dryRun && !token) {
-  console.error(`缺少令牌。两条路任选：设置 GITHUB_TOKEN 环境变量，或把 token 写进文件 ${tokenFile || '<DSH_HOME>/secrets/github.token'}（只读一次，不会打印）。`)
+  console.error(`缺少令牌。两条路任选：设置 GITHUB_TOKEN 环境变量，或把 token 写进候选文件之一：${tokenFiles.join(' 或 ') || '<DSH_HOME>/secrets/github.token'}（只读一次，不会打印）。`)
   console.error('真发布会推送到远端，必须有可写的 fine-grained PAT；')
   console.error('匿名推送会被 GitHub 拒绝，也不会退化成 SSH（本机 sshd 占着 22 端口）。')
   console.error('如果只想看计划，去掉 --yes 直接跑。')

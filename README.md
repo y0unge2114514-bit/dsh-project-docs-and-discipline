@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25--hotfix.1-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.1.md)
+[![](https://img.shields.io/badge/version-26.12.26-4D6BFE?style=flat-square)](docs/RELEASE-26.12.26.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -77,10 +77,11 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **流程检查（26.12.23）** | `flow_status` 一次只读调用汇总：认领（含 `expires_at` / 剩余分钟 / 15 分钟内临期标记）、最近验证证据的**本地文件 md5 漂移**（fresh / stale / missing / unverifiable）、可选 Team 任务快照；并给出 `next_actions` |
 | **宿主兼容层（26.12.25）** | 所有宿主服务读取、工具/路由/提示词注册、事件监听都经过 `lib/host-compat.js`：单个能力缺失或抛错只降级该能力，核心文档工具仍可用；`status.host_compat` 列出能力状态与原因；HTTP 路由显式声明 `auth:"required"`，`engines.dsh >=0.2.3` |
 | **防失忆定位（26.12.25-hotfix.1）** | 显式配置过 `storeDir` 就写入稳定指针 `~/.dsh/project-docs-store.json`；若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status` 的 `store_source` 标明 `config` / `pointer` / `default` |
+| **机械提醒（26.12.26）** | `status.environment_facts` 实时列出凭据文件（只给名称/大小/类型，不读内容）、git worktree 与 profile 备份事实；GitHub 401/403 自动列出候选令牌文件；重启 Host 或改 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内 |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |
-| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（60 个测试文件） |
+| **自检工具** | 隐私扫描器（15 类）、完整性校验器、`npm test` 全量回归（61 个测试文件） |
 
 ## 两个工具
 
@@ -88,7 +89,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 | action | 作用 |
 | --- | --- |
-| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建；`build_relation` 给出方向：`match` / `host-ahead`（Host 比界面新，只改 Host 时正常）/ `client-ahead`（界面新、Host 是旧进程，需重启）/ `unknown`（缺值）；`host_compat` 列出宿主能力降级诊断 |
+| `status` | 当前 Host 真实构建号 / pid / 生效开关 / 最近见到的 client 构建；`build_relation` 给出方向：`match` / `host-ahead`（Host 比界面新，只改 Host 时正常）/ `client-ahead`（界面新、Host 是旧进程，需重启）/ `unknown`（缺值）；`host_compat` 列出宿主能力降级诊断；`environment_facts` 给出凭据文件、git worktree 与 profile 备份事实 |
 | `list_projects` | 全部项目：文档数、活跃认领数 |
 | `list_docs` | 一个项目的全部文档（项目文档 → 合作文档 → 凭证区） |
 | `read_doc` | 读一份文档，返回 `base_hash`（覆盖写时必带）；同时报告该项目活跃认领 |
@@ -325,6 +326,15 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 - `project_docs → status` 返回 `store_source`（`config` / `pointer` / `default`）与 `store_pointer_file`，可直接确认当前读的是哪个库。
 - 显式配置永远优先：改 `storeDir` 会立即更新指针；指针损坏或指向空库时回落默认库。
 
+## 机械提醒：环境事实与动作前门禁（26.12.26）
+
+上下文会忘，磁盘不会。这一层把「上一轮明明查过、下一轮却忘了」的环境事实变成可机械复核的检查：
+
+- `project_docs → status` 的 `environment_facts` 实时返回三块事实：`secrets`（`~/.dsh/secrets` 下的文件名、字节数、令牌类型与时间，**不读取也不回显令牌正文**）、`git`（当前分支、HEAD、是否 linked worktree、是否有未提交改动）、`profile`（`cordis.patch.yml` 的字节数/行数与同目录 `*.bak*` 备份清单）。
+- **凭据提醒**：`tools/result` 观察到 GitHub 401/403 且上下文是令牌/PR 时，给当前 Agent 发一条 `【nextAction】`，列出可用候选文件与 `GITHUB_TOKEN_FILE=<路径>` 的用法；只提示，不静默换更高权限的凭据。
+- **隔离提醒**：重启 Host（`Stop-Process`/`taskkill`/`pkill`/`dsh-restart.ps1`/host-recovery restore）或写 `cordis.patch.yml` 前，若当前是主工作树或没有 ≥1024 B 的 profile 备份，门禁拦下并给出三步做法（建隔离 worktree、复制 profile 备份、隔离后重试）。
+- 发布脚本同样读取同一组候选令牌：`GITHUB_TOKEN_FILE` 环境变量优先，其次 `~/.dsh/secrets/github.token`，再回退 `~/.dsh/secrets/githubclassic.token`；提示只给文件名与类型，不输出正文。
+
 ## 常见坑
 
 | 现象 | 原因 / 做法 |
@@ -332,6 +342,7 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 | 改了代码没效果 | Host 半只在进程启动时加载：`project_docs status` 看 `host_build` / `pid` / 启动时间是否变了，必要时重启；`build_match: mismatch` 不再等于「Host 旧」——按 `build_relation` 区分方向，`host-ahead` 是只改了 Host、界面构建号未变 |
 | 客户端半没刷新 | 插件不改 `apps/web`，刷新即重读；client-plugin HMR 只在你同时跑 `pnpm run dev:web` 时免刷新 |
 | 项目文档突然「全没了」 | 先看 `status.store_source` 与 `store_dir`，不要新建空库：DSH 致命恢复可能重命名了 `cordis.patch.yml`（查找同目录 `*.bak-<epoch>`），真实库通常仍在原 `storeDir` |
+| GitHub 401/403 才想起另一份令牌 | 先看 `status.environment_facts.secrets`（只列文件与类型）或等凭据提醒；用 `GITHUB_TOKEN_FILE` 指定候选文件，不要猜测令牌权限 |
 | 文档写入被拒 | 缺 `base_hash`（CAS）或他人正持有认领 |
 | 想改旧条目 | `create_resource` 只用于不存在条目；已存在一律 `record_change` |
 | 阶段做完 `gate` 不过 | 忘了 `audit`；或别人之后改过值，你的核对已失效 |
@@ -345,7 +356,7 @@ DSH 桌面的致命恢复会重命名 `cordis.patch.yml` 并写入小 stub；插
 
 ```bash
 npm run privacy    # 隐私扫描（15 类），退出码非 0 即命中
-npm test           # 60 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 7 项、store-locator 5 项）
+npm test           # 61 个测试文件（含 flow-status 18 项、host-compat 14 项、mount 8 项、store-locator 5 项、mechanical-reminder 9 项）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -380,6 +391,7 @@ npm run release    # 打 tag 并生成 release body（tag 由脚本创建，别�
 | `breakerDebug` | `false` | 把拦截详情写入 trace 文件 |
 | `subagentTeam` | `true` | 子 agent 预算提示；`{ enabled, limit }` 调整（limit 默认 4，夹 1–32） |
 | `projectBinding` | `true` | 首次写操作前强制确认项目归属 |
+| `mechanicalReminder` | `true` | 环境事实与动作前机械提醒；`false` 或 `{ enabled: false }` 关闭 |
 | `longCommandGuard` | `true` | 超过 30 秒的前台命令打回一次，要求 `run_in_background` 或 `timeoutMs: 30000` |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组） |
 | `repeatReadGuard` | `true` | 同一文件没变又被重读时打回 |
@@ -434,10 +446,12 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   behaviour-guards.js  行为门禁（0.5.0+）
   host-compat.js       宿主兼容层（26.12.25）：能力探测、注册保底、事件监听兜底与诊断
   store-locator.js     防失忆存储定位（26.12.25-hotfix.1）：稳定指针与空默认库回退
+  environment-facts.js 环境事实（26.12.26）：凭据文件、git worktree、profile 备份（不读令牌正文）
+  mechanical-reminder.js 机械提醒（26.12.26）：凭据 401/403 提示、重启与 profile 写入前的隔离门禁
   grill.js             对齐门禁（0.7.0）
   script-ration.js     脚本配给（0.7.0）
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release / 拆分）
-test/                  60 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  61 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

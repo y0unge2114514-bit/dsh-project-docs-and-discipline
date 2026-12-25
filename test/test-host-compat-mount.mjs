@@ -208,6 +208,35 @@ await test('配置缺失且默认库为空时回退指针库，status 暴露 sto
   }
 })
 
+await test('status 暴露 environment_facts，机械提醒门禁在缺备份时拦截重启', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-mechanical-'))
+  const oldHome = process.env.DSH_HOME
+  const oldProfile = process.env.DSH_PROFILE_DIR
+  try {
+    process.env.DSH_HOME = path.join(root, 'home')
+    process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
+    mkdirSync(process.env.DSH_PROFILE_DIR, { recursive: true })
+    writeFileSync(path.join(process.env.DSH_PROFILE_DIR, 'cordis.patch.yml'), 'a: 1\n', 'utf8')
+    const { ctx, registered, guards } = fakeCtx()
+    plugin.apply(ctx, { storeDir: path.join(root, 'store') })
+    const status = await registered.get('project_docs').execute({ action: 'status' })
+    assert.ok(status.environment_facts, 'status 应包含 environment_facts')
+    assert.equal(status.environment_facts.profile.patch.exists, true)
+    assert.ok(Array.isArray(status.environment_facts.secrets.files))
+    const mechanical = guards[guards.length - 1]
+    const decision = mechanical({ name: 'pwsh', arguments: { command: 'Stop-Process -Id 1234' }, agent: { id: 'a1' } })
+    assert.equal(typeof decision, 'string')
+    assert.match(decision, /^【nextAction】/)
+    assert.match(decision, /隔离 worktree/)
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    if (oldProfile === undefined) delete process.env.DSH_PROFILE_DIR
+    else process.env.DSH_PROFILE_DIR = oldProfile
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) {
   for (const item of failures) console.error(`\n[${item.name}]\n${item.error instanceof Error ? item.error.stack : item.error}`)

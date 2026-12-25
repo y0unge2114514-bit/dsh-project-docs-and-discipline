@@ -325,10 +325,24 @@ export function buildPlan({ version, tag, remote = DEFAULT_REMOTE, root = PLUGIN
 }
 
 /** 令牌文件的默认位置：优先 DSH_HOME，其次当前用户主目录下的 .dsh。 */
-export function tokenFilePath({ env = {}, homeDirectory = '' } = {}) {
+export function tokenFilePath({ env = {}, homeDirectory = '', name = 'github.token' } = {}) {
+  const explicit = typeof env.GITHUB_TOKEN_FILE === 'string' ? env.GITHUB_TOKEN_FILE.trim() : ''
+  if (explicit !== '') return explicit
   const home = typeof env.DSH_HOME === 'string' && env.DSH_HOME.trim() !== '' ? env.DSH_HOME.trim() : homeDirectory
   if (home === '') return ''
-  return path.join(home, 'secrets', 'github.token')
+  return path.join(home, 'secrets', name)
+}
+
+/**
+ * 令牌候选文件：显式 GITHUB_TOKEN_FILE 优先，否则依次是 fine-grained 的
+ * github.token 与 classic 的 githubclassic.token。调用方只读第一个非空文件。
+ */
+export function tokenCandidates({ env = {}, homeDirectory = '' } = {}) {
+  const explicit = typeof env.GITHUB_TOKEN_FILE === 'string' ? env.GITHUB_TOKEN_FILE.trim() : ''
+  if (explicit !== '') return [explicit]
+  const home = typeof env.DSH_HOME === 'string' && env.DSH_HOME.trim() !== '' ? env.DSH_HOME.trim() : homeDirectory
+  if (home === '') return []
+  return [path.join(home, 'secrets', 'github.token'), path.join(home, 'secrets', 'githubclassic.token')]
 }
 
 /**
