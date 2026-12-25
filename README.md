@@ -1,7 +1,7 @@
 # dsh-project-docs
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
-[![](https://img.shields.io/badge/version-26.12.25-hotfix.5-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.5.md)
+[![](https://img.shields.io/badge/version-26.12.25-hotfix.6-4D6BFE?style=flat-square)](docs/RELEASE-26.12.25-hotfix.6.md)
 [![](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
@@ -82,6 +82,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | **命名硬校验与门禁卡片（26.12.25-hotfix.3）** | 发布脚本按 CalVer + 上海时区 + 已有 tag 强校验版本与构建号；`rule` 事实常驻状态卡；项目可保存正则门禁卡片（命令/工具/路径/文本/版本命名），由运行时 guard 执行，AI 可经 `save_gate_card` 增殖门禁 |
 | **status 无损 JSON（26.12.25-hotfix.4）** | 修复 `status.memory_compaction.lastAt` 在无压缩事件时为 `undefined` 导致宿主拒绝工具输出；`status` 返回值必须可无损 JSON 往返 |
 | **环境事实路径修复（26.12.25-hotfix.5）** | Host 未导出 `DSH_HOME` 时回落到 `~/.dsh`（凭据 `~/.dsh/secrets`、profile `~/.dsh/profiles/desktop`）；`status.environment_facts.cwd` 优先使用当前会话绑定目录，不再显示 Host 进程目录 |
+| **recall 无损 JSON（26.12.25-hotfix.6）** | 修复 L1 账本 `applySupersedes` 给 active 事实写入 `supersededBy: undefined` 导致 `recall` 被宿主判定 `value is not lossless JSON`；无被取代者时返回 `null` |
 | **项目归属确认** | 首次写操作前若路径归属歧义，拦下并给四个固定选项；确认后记入 `bindings.json` |
 | **文档树视图** | 「文档」页左栏 `列表 / 卡片 / 按天`；独立「文档树」标签页（折叠目录 + 搜索 + 只读预览） |
 | **项目列表三种看法** | `文件夹 / 列表 / 最近`；「文件夹」按 `root` 完整路径逐级嵌套（`<盘符>\<区>\<项目组>\<项目>`） |

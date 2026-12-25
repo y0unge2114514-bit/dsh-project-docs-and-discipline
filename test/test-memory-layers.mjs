@@ -82,6 +82,15 @@ await test('supersedes 指向不存在的事实会报错', async () => {
   await assert.rejects(() => rememberFact(storeDir, 'demo', { text: 'x', supersedes: 'mem-nope' }), /找不到/)
 })
 
+await test('recall 返回值是无损 JSON（active 事实的 supersededBy 为 null 而非 undefined）', async () => {
+  const storeDir = await tempStore()
+  await rememberFact(storeDir, 'demo', { text: '端口 8080', kind: 'fact' })
+  const result = await recallMemory(storeDir, 'demo', { query: '端口' })
+  assert.equal(result.facts.length, 1)
+  assert.equal(result.facts[0].supersededBy, null)
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), result)
+})
+
 await test('recallFacts 按查询与 kind 排序，默认排除 superseded', async () => {
   const storeDir = await tempStore()
   await rememberFact(storeDir, 'demo', { text: '构建命令是 npm test', kind: 'fact' })
