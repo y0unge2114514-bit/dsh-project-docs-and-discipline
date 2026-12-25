@@ -14,6 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { pickToken, tokenFilePath } from '../scripts/release-lib.mjs'
+import { todayInShanghai } from '../lib/naming-policy.js'
 
 const execFileAsync = promisify(execFile)
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -378,10 +379,29 @@ await test('CLI --help 打印用法并正常退出', async () => {
 })
 
 await test('CLI 不带参数时只打印计划，不执行任何命令', async () => {
-  const { stdout } = await execFileAsync(process.execPath, [CLI], { cwd: REPO_ROOT })
-  assert.match(stdout, /dry-run/, '应当明确告诉用户这是 dry-run')
-  assert.match(stdout, /把本地 main 推到/, '计划里应出现推 main 这一步')
-  assert.equal(stdout.includes('发布完成'), false, 'dry-run 却报告发布完成')
+  // 在临时 root 里放一个「今天首版」的未发布版本号，避免测试依赖仓库当前
+  // 是否已经发过版：已发布的版本号会被命名硬校验拒绝，dry-run 也就没有计划可打印。
+  const tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dsh-release-dryrun-'))
+  try {
+    const today = todayInShanghai(new Date())
+    const build = `${today.ymd}-1`
+    await fs.promises.mkdir(path.join(tempRoot, 'lib'), { recursive: true })
+    await fs.promises.mkdir(path.join(tempRoot, 'store'), { recursive: true })
+    await fs.promises.writeFile(path.join(tempRoot, 'package.json'), JSON.stringify({ version: today.version }))
+    await fs.promises.writeFile(path.join(tempRoot, 'lib', 'build-info.js'), `export const HOST_BUILD = '${build}'\n`)
+    await fs.promises.writeFile(path.join(tempRoot, 'lib', 'client.js'), `export const CLIENT_BUILD = '${build}'\n`)
+    await execFileAsync('git', ['init', '-q'], { cwd: tempRoot })
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [CLI, '--root', tempRoot, '--store-dir', path.join(tempRoot, 'store'), '--project', 'release-test'],
+      { cwd: REPO_ROOT },
+    )
+    assert.match(stdout, /dry-run/, '应当明确告诉用户这是 dry-run')
+    assert.match(stdout, /把本地 main 推到/, '计划里应出现推 main 这一步')
+    assert.equal(stdout.includes('发布完成'), false, 'dry-run 却报告发布完成')
+  } finally {
+    await fs.promises.rm(tempRoot, { recursive: true, force: true })
+  }
 })
 
 await test('CLI 无 GITHUB_TOKEN 时带 --yes 直接拒绝，退出码 2', async () => {

@@ -28,6 +28,14 @@ async function test(name, fn) {
   }
 }
 
+function assertLossless(value, label) {
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(value)),
+    value,
+    `${label} 含 undefined，宿主会报 value is not lossless JSON`,
+  )
+}
+
 function fakeCtx(options = {}) {
   const registered = new Map()
   const sections = []
@@ -165,8 +173,7 @@ await test('status 返回值是无损 JSON（不含 undefined）', async () => {
   const { ctx, registered } = fakeCtx({ noGuard: true, noWebServer: true })
   plugin.apply(ctx, {})
   const status = await registered.get('project_docs').execute({ action: 'status' })
-  const roundTrip = JSON.parse(JSON.stringify(status))
-  assert.deepEqual(roundTrip, status, 'status 含 undefined，宿主会报 value is not lossless JSON')
+  assertLossless(status, 'status')
 })
 
 await test('agent/created 监听器收到畸形载荷也不向外抛', async () => {
@@ -260,13 +267,26 @@ await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 st
       memory_kind: 'decision',
       source_refs: ['m62575'],
     })
+    assertLossless(written, 'remember')
     assert.equal(written.action, 'remember')
     assert.equal(written.created, true)
+    const replaced = await registered.get('project_docs_write').execute({
+      action: 'remember',
+      project: 'demo',
+      text: '采用分层记忆架构（含 L1/L3/L4）',
+      memory_kind: 'decision',
+      source_refs: ['m62575'],
+      supersedes: written.fact.id,
+    })
+    assertLossless(replaced, 'remember with supersedes')
+    assert.equal(replaced.created, true)
+    assert.equal(replaced.supersededFact.id, written.fact.id)
     const recalled = await registered.get('project_docs').execute({
       action: 'recall',
       project: 'demo',
-      query: '五层记忆',
+      query: '分层记忆',
     })
+    assertLossless(recalled, 'recall')
     assert.equal(recalled.action, 'recall')
     assert.equal(recalled.facts.length, 1)
     assert.match(recalled.ref_hint, /m62575/)
@@ -300,9 +320,11 @@ await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多�
       gate_pattern: 'git\\s+tag',
       gate_message: '发布由脚本统一打 tag',
     })
+    assertLossless(saved, 'save_gate_card')
     assert.equal(saved.action, 'save_gate_card')
     assert.equal(saved.card.id, 'no-tag')
     const listed = await registered.get('project_docs').execute({ action: 'list_gate_cards', project: 'demo' })
+    assertLossless(listed, 'list_gate_cards')
     assert.equal(listed.cards.length, 1)
     const execution = { name: 'pwsh', arguments: { command: 'git tag --list' }, agent: { id: 'a1' } }
     let hit
@@ -326,6 +348,7 @@ await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多�
     assert.equal(typeof second, 'string')
     assert.equal(gateGuard(execution), undefined, '同一张卡第三次应放行，避免永久锁死')
     const removed = await registered.get('project_docs_write').execute({ action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' })
+    assertLossless(removed, 'remove_gate_card')
     assert.equal(removed.removed, true)
   } finally {
     rmSync(root, { recursive: true, force: true })
