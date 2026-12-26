@@ -360,11 +360,11 @@ export function buildPlan({ version, tag, remote = DEFAULT_REMOTE, root = PLUGIN
   return [
     {
       id: 'push-main',
-      title: `把本地 main 推到 ${REPOSITORY}`,
+      title: `把当前提交推到 ${REPOSITORY} 的 main`,
       command: 'git',
-      args: ['push', authRemote, 'main'],
+      args: ['push', authRemote, 'HEAD:refs/heads/main'],
       cwd: root,
-      detail: '先推提交，保证 tag 指向的对象远端已经有了',
+      detail: '推 HEAD 而不是本地 main 引用：在 detached worktree 里发布时，本地 main 可能还停在旧提交，直接推 main 会静默变成 no-op',
     },
     {
       id: 'create-tag',
@@ -549,7 +549,9 @@ export async function release(options = {}) {
   const steps = []
 
   // 1) 推 main
-  const pushMain = await runFn('git', ['push', authRemote, 'main'], { cwd: root })
+  // 在独立的 detached worktree 里发布时，本地 main 引用可能仍指向旧的基线；
+  // `git push <remote> main` 会成功却什么都没推，导致远端 main 落后于 tag。
+  const pushMain = await runFn('git', ['push', authRemote, 'HEAD:refs/heads/main'], { cwd: root })
   steps.push(recordStep('push-main', pushMain))
   if (!pushMain.ok) {
     return { ok: false, dryRun: false, error: 'push_main_failed', version: resolvedVersion, tag, steps: steps.map(redactStep) }

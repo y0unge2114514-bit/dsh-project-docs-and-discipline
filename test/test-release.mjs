@@ -195,6 +195,12 @@ await test('buildPlan 按「推 main → 建本地 tag → 推 tag → 建 Relea
   assert.deepEqual(ids, ['push-main', 'create-tag', 'push-tag', 'create-release', 'verify-release'])
 })
 
+await test('buildPlan 把当前 HEAD 推到远端 main，不依赖可能过期的本地 main 引用', () => {
+  const plan = buildPlan({ version: '0.3.2', tag: TAG, remote: FAKE_REMOTE })
+  const push = plan.find((step) => step.id === 'push-main')
+  assert.equal(push.args[push.args.length - 1], 'HEAD:refs/heads/main')
+})
+
 await test('buildPlan 的每一步都带可读说明，不只有命令', () => {
   const plan = buildPlan({ version: '0.3.2', tag: TAG, remote: FAKE_REMOTE })
   for (const step of plan) {
@@ -397,7 +403,8 @@ await test('CLI 不带参数时只打印计划，不执行任何命令', async (
       { cwd: REPO_ROOT },
     )
     assert.match(stdout, /dry-run/, '应当明确告诉用户这是 dry-run')
-    assert.match(stdout, /把本地 main 推到/, '计划里应出现推 main 这一步')
+    assert.match(stdout, /把当前提交推到/, '计划里应出现推 main 这一步')
+    assert.match(stdout, /HEAD:refs\/heads\/main/, '推 main 必须推 HEAD，而不是可能过期的本地 main 引用')
     assert.equal(stdout.includes('发布完成'), false, 'dry-run 却报告发布完成')
   } finally {
     await fs.promises.rm(tempRoot, { recursive: true, force: true })
