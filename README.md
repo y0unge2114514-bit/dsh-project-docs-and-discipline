@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/github/license/y0unge2114514-bit/dsh-project-docs-and-discipline?style=flat-square)](LICENSE)
 [![dsh plugin](https://img.shields.io/badge/plugin-dsh_local-success?style=flat-square)](package.json)
 
-多 Agent 协作文档中心，为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供**可验证的编程纪律**。
+多 Agent 协作文档中心，为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供**流程可审计的编程纪律**。
 
 多个 Agent 并行改同一个工作区时，谁在读文档、谁在改哪块、结论有没有证据，不能靠自觉。这个插件把这些变成工具流程里绕不过去的约束：项目文档有单一真相源，写操作有 CAS 与认领保护，门禁由代码执行而不是写在提示词里。
 
@@ -177,7 +177,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 ### 证据与交付
 
-`verify_deliverable` 记录的是**证明**，不是承诺。默认需要请求 / 文件 / 环境三个维度；`deliverable_type: "deck" | "pptx"` 还要求 `render`（渲染产物与同尺寸对照）。可以带机器取证 `checks`（`kind: file / http / same`，由插件自己观测 stat、md5、HTTP）——注意它只核对证据形状，**登记不等于证据成立**，汇报时要说明证据是自陈的。
+`verify_deliverable` 记录的是**证据登记**，不是已验证事实。默认需要请求 / 文件 / 环境三个维度；`deliverable_type: "deck" | "pptx"` 还要求 `render`（渲染产物与同尺寸对照）。可以带机器取证 `checks`（`kind: file / http / same`，由插件自己观测 stat、md5、HTTP）——这些检查只核对证据形状并做有限观测，**登记的是自陈证据，不是已验证事实**；任何检查通过都不代表内容真实、语义正确或交付合格。
 
 `flow_status` 把「现在该看什么」收进一个只读视图：认领剩余时间与临期提醒、最近验证记录中本地文件的 md5 漂移（`fresh` / `stale` / `missing` / `unverifiable`）、可选 Team 任务快照与 `next_actions`。漂移只标记，不自动作废记录、不阻断写入。
 
@@ -217,6 +217,15 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 - `environment_facts`：实时返回 `secrets`（只列文件名、字节数、令牌类型，不读取或回显正文）、`git`（当前会话绑定目录的分支、HEAD、是否 linked worktree、未提交改动）、`profile`（`cordis.patch.yml` 字节数/行数与同目录备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
 - 机械提醒：GitHub 401/403 时列出候选令牌文件（`GITHUB_TOKEN_FILE` 可指定）；重启 Host 或写 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内；`status.environment_facts.cwd` 优先使用当前会话绑定目录。
 - 门禁卡片：`save_gate_card` / `remove_gate_card` / `list_gate_cards` 管理 `projects/<id>/memory/gates.json`；支持 `command-regex`（仅 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming`；保存 `version-naming` 卡片时同时写入 L1 `rule` 事实，发布脚本加载该项目卡片一起校验。
+
+### 安全模型与信任边界
+
+- **是流程纪律，不是安全沙箱。** 插件运行在 DSH Host 进程内，继承 DSH 的文件、网络和命令权限；它不能阻断拥有同等工具权限的恶意 Agent 修改状态文件、配置或卸载插件。门禁用于减少误操作、把协作约定落到可恢复的流程里，不用于对抗不受信任的代码或提示词。只安装你信任来源的版本，并由宿主访问控制限制谁能使用工具。
+- **凭据与数据在本地是明文。** 凭证区、`remember` 事实、证据与日志以 Markdown / JSON 落盘在 `storeDir`，不加密。不要把真实令牌或私密资料写进项目文档、提交记录或可分享的证据；令牌放在 DSH 的 secrets 目录或系统钥匙串。`environment_facts` 只列文件名、字节数与类型，不读取令牌正文。
+- **隐私扫描是启发式体检。** `npm run privacy` 只对文本做正则匹配，可能漏报与误报，不替代人工审查或专业的 secret scanning；不要把扫描通过当作没有敏感信息。
+- **网络面依赖宿主鉴权。** 面板与 API 路由声明 `auth: "required"`，由 DSH `>= 0.2.3` 的 `webserver/authorize` 校验；插件不自行实现登录。不要把路由直接暴露到不受信任的网络。
+- **机器取证有限。** `verify_deliverable` 的 `checks` 只做文件、md5、HTTP 等有限观测，证据文本是自陈的；通过不代表语义正确或来源可信。
+- **平台范围。** 开发与真实 Host 验证以 Windows 为主；其他平台尚未做完整桌面 Host 验证，需要自行运行 `npm test` 与 `npm run smoke` 确认 Node 层行为。
 
 ## 配置
 
@@ -275,6 +284,15 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `scopedBreaker` | `true` | 断路器按 Agent × 规则 × 目标分桶 |
 | `confirmationGate` | `true` | 用户确认持久化（`.confirmations.json`）与范围复用 |
 | `typedEvidence` | `true` | 按 `deliverable_type` 验收（deck/pptx 要求 render） |
+
+## 版本政策
+
+本插件使用日历版本（CalVer），不使用语义化版本（SemVer）；版本号表达日期与当天修订，不承诺 SemVer 意义上的主版本兼容期。
+
+- 版本格式为 `YY.MM.DD`；同一自然日（Asia/Shanghai）的后续修订为 `-hotfix.N`，N 从 1 起连续递增。
+- 宿主构建号为 `YYYYMMDD-N`：当天首版为 `-1`，`-hotfix.N` 对应 `-{N+1}`；`HOST_BUILD` 每次改 Host 半递增，`CLIENT_BUILD` 发版时与 `HOST_BUILD` 对齐。
+- 发布脚本按上述规则硬校验，不一致会拒绝发布；已有标签保留不删。作废版本会在发布说明中标注。
+- 下游若需稳定接口，请固定到具体 Git tag 或 commit；升级前读发布说明并用 `status.build_match` 确认 Host 与客户端构建一致。
 
 ## 自检与发布
 
