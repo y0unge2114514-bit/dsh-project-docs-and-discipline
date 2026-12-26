@@ -1,4 +1,4 @@
-# dsh-project-docs
+# dsh-project-docs-and-discipline
 
 [![release](https://img.shields.io/github/v/release/y0unge2114514-bit/dsh-project-docs-and-discipline?style=flat-square)](https://github.com/y0unge2114514-bit/dsh-project-docs-and-discipline/releases)
 [![license](https://img.shields.io/github/license/y0unge2114514-bit/dsh-project-docs-and-discipline?style=flat-square)](LICENSE)
