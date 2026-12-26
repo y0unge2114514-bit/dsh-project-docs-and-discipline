@@ -455,6 +455,13 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 2. 真实 Host 验收不能只测空库：`remember` 写入一条事实后必须再调用一次 `recall`，否则空结果不会暴露 `supersededBy: undefined`。
 3. 回归：`test-memory-layers.mjs` 新增「recall 返回值是无损 JSON（active 事实的 supersededBy 为 null 而非 undefined）」，同时断言 `JSON.parse(JSON.stringify(result))` 与结果 `deepEqual`。
 
+### 0.32 README 可用版与测试隔离（26.12.26-hotfix.1）
+
+1. README 顶部的版本徽章改用动态 `github/v/release`（静态徽章里 `26.12.25-hotfix.6` 的连字符未转义会渲染成 `404: badge not found`）；文末保留官方 powered-by 徽章。README 的结构、动作表、配置表和测试计数按当前代码重写，不再保留按版本堆叠的历史段落。
+2. 公开仓库地址是本插件自己的主页，允许出现在 README 的徽章与安装示例中：`scripts/privacy-scan.mjs` 的 `KNOWN` 增加 `y0unge2114514-bit/dsh-project-docs-and-discipline`；安装示例写成单行并包含 `install_bundle`，让 `DEFAULT_ALLOW` 放行示例中的本机绝对路径。不要把真实私有路径写进 README。
+3. `test/test-store.mjs` 的临时目录改为 `path.resolve(\`.tmp-project-docs-test-${process.pid}-${Date.now()}\`)`：`npm test` 与 `npm run smoke` 并行时都会运行该测试，固定目录名会触发 `ENOTEMPTY` 竞争。
+4. 发布前验证必须按顺序跑 `npm test`、`npm run smoke` 与隐私扫描；发布走干净 detached worktree，避免把用户未跟踪文件带入 tag。
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -494,3 +501,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.7 | 新增 §0.29 status 无损 JSON（`26.12.25-hotfix.4`）：`lib/memory-observer.js` 的 `lastAt` 无事件时返回 `null`，`status.memory_compaction` 兜底 `null`；`test-host-compat-mount.mjs` 新增 JSON 往返断言（11 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-5` | 真实 Host 20261225-4 实测 `project_docs status` 报 `value is not lossless JSON`（`lastAt: undefined`） |
 | 2026-12-25 | v4.8 | 新增 §0.30 环境事实路径修复（`26.12.25-hotfix.5`）：`dshHomeOf` 缺 `DSH_HOME` 时回落 `~/.dsh`；`status.environment_facts.cwd` 与机械提醒 guard 使用会话绑定目录；新增 2 项测试（mechanical 10 项、mount 12 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-6` | 真实 Host 20261225-5 验收发现 `environment_facts` 显示用户主目录下的 `secrets`、profile patch `exists:false` 且 cwd 为 Host 进程目录 |
 | 2026-12-25 | v4.9 | 新增 §0.31 recall 无损 JSON（`26.12.25-hotfix.6`）：`lib/memory-ledger.js` 的 `applySupersedes` 将 `supersededBy` 缺省改为 `null`；`test-memory-layers.mjs` 新增无损 JSON 断言（13 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-7` | 真实 Host 20261225-6 写入事实后调用 `recall` 报 `value is not lossless JSON` |
+| 2026-12-26 | v5.0 | README 重构与 `26.12.26-hotfix.1`：动态 release 徽章、官方 powered-by 文末徽章、动作/配置/测试计数同步；隐私扫描器允许本仓库公开 slug、README 安装示例单行化；`test-store` 临时目录按 pid+时间戳隔离；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-2` | 用户要求尽快出可用版：旧版本徽章失效、README 与 65 个测试文件/15 个写动作不一致、并行测试竞争导致 smoke 误失败 |

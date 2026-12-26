@@ -13,7 +13,7 @@ import { classifyWrite, linkDecision, linkWarning, failureFingerprint, isNegativ
 import { emptyState, recordFailure, isWriteBlocked, tryClear, traceModeMessage } from '../lib/circuit-breaker.js'
 import { diffTrees, integrityReport, parseListing, isIgnoredPath } from '../lib/bundle-integrity.js'
 
-const root = path.resolve('.tmp-project-docs-test')
+const root = path.resolve(`.tmp-project-docs-test-${process.pid}-${Date.now()}`)
 await fs.rm(root, { recursive: true, force: true })
 const storeDir = path.join(root, 'store')
 

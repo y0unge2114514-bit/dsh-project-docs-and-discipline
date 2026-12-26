@@ -263,6 +263,8 @@ const CATEGORIES = [
         'deepseek-ai/deepseek-harness',
         'obra/superpowers',
         'T-Auto/dsh-ops',
+        // This plugin's own public home: README badges and install links point here.
+        'y0unge2114514-bit/dsh-project-docs-and-discipline',
       ]
       if (KNOWN.some((slug) => v.toLowerCase().includes(slug.toLowerCase()))) return true
       return /\/(?:issues|pull)\/\d+$/.test(v)
