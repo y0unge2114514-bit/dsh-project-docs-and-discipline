@@ -462,6 +462,14 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 3. `test/test-store.mjs` 的临时目录改为 `path.resolve(\`.tmp-project-docs-test-${process.pid}-${Date.now()}\`)`：`npm test` 与 `npm run smoke` 并行时都会运行该测试，固定目录名会触发 `ENOTEMPTY` 竞争。
 4. 发布前验证必须按顺序跑 `npm test`、`npm run smoke` 与隐私扫描；发布走干净 detached worktree，避免把用户未跟踪文件带入 tag。
 
+### 0.33 质量门、CI 与对外表述（26.12.26-hotfix.2）
+
+1. 对外只写「流程可审计」「机械辅助」，不写「可验证正确性」或暗示能保证正确性；不承诺零误拦、零失败，也不承诺让低能力模型变得可靠。门禁是启发式流程纪律，可能误拦，也可以被有同等文件权限的 Agent 绕过。
+2. README 的「安全模型与信任边界」必须保留六条限制：不是安全沙箱；本地数据明文；隐私扫描是启发式；网络面依赖宿主鉴权；机器取证有限；平台范围（Windows 真实 Host 为主，Linux CI 只证明 Node 层逻辑）。
+3. 静态检查进入质量门：`eslint.config.js` + `npm run lint`；双平台 CI 工作流模板放在 `docs/ci-workflow.yml`（Windows 与 Ubuntu 上先 `npm install` 再 lint / privacy / test / smoke）。向 GitHub 推 `.github/workflows/**` 需要令牌具备 `workflow` 权限；当前发布令牌没有该权限，故远端尚未启用 CI，缺权限时不要删除或弱化工作流，也不要把模板说成已在运行。
+4. 修 `lib/index.js` 计划门禁在「用户确认仍在有效期」时调用 `noteGate` 抛 `ReferenceError` 的回归（`silentStates` / `noteGate` 必须在 `supervisorOn` 之外声明）；新增 `test-workflow.mjs` 场景覆盖有效确认与过期确认两条路径。单测需模拟「apply 后才创建的 agent」，因为已存在的活 Agent 会被计划门禁按设计豁免。
+5. 版本仍遵循 CalVer `YY.MM.DD` + 同日 `-hotfix.N`；本次 `26.12.26-hotfix.2` 对应构建 `20261226-3`。
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -502,3 +510,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.8 | 新增 §0.30 环境事实路径修复（`26.12.25-hotfix.5`）：`dshHomeOf` 缺 `DSH_HOME` 时回落 `~/.dsh`；`status.environment_facts.cwd` 与机械提醒 guard 使用会话绑定目录；新增 2 项测试（mechanical 10 项、mount 12 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-6` | 真实 Host 20261225-5 验收发现 `environment_facts` 显示用户主目录下的 `secrets`、profile patch `exists:false` 且 cwd 为 Host 进程目录 |
 | 2026-12-25 | v4.9 | 新增 §0.31 recall 无损 JSON（`26.12.25-hotfix.6`）：`lib/memory-ledger.js` 的 `applySupersedes` 将 `supersededBy` 缺省改为 `null`；`test-memory-layers.mjs` 新增无损 JSON 断言（13 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-7` | 真实 Host 20261225-6 写入事实后调用 `recall` 报 `value is not lossless JSON` |
 | 2026-12-26 | v5.0 | README 重构与 `26.12.26-hotfix.1`：动态 release 徽章、官方 powered-by 文末徽章、动作/配置/测试计数同步；隐私扫描器允许本仓库公开 slug、README 安装示例单行化；`test-store` 临时目录按 pid+时间戳隔离；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-2` | 用户要求尽快出可用版：旧版本徽章失效、README 与 65 个测试文件/15 个写动作不一致、并行测试竞争导致 smoke 误失败 |
+| 2026-12-26 | v5.1 | 新增 §0.33 质量门与对外表述（`26.12.26-hotfix.2`）：README/package 改为「流程可审计」「机械辅助」，补安全模型与跨平台范围；引入 ESLint 10（`npm run lint` 纳入 CI 与 prepublishOnly）；修计划门禁有效确认时 `noteGate` 的 `ReferenceError` 并补回归；版本 `26.12.26-hotfix.2`，构建 `20261226-3` | 用户反馈与审计：不应把启发式门禁说成可验证正确性；缺少公开 CI 与静态检查；确认复用路径存在未测试的运行时回归 |

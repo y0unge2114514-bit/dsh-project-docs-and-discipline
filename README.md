@@ -297,6 +297,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ## 自检与发布
 
 ```bash
+npm run lint       # ESLint 静态检查（当前 0 error）
 npm run privacy    # 隐私扫描（凭据 / 绝对路径 / 令牌等），退出码非 0 即命中
 npm test           # 65 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
 npm run smoke      # kb / 挂载 / 会话冒烟
@@ -305,7 +306,7 @@ npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run check`（privacy + test）全绿再提交。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库提供双平台 CI 工作流模板 `docs/ci-workflow.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）；启用需由具备 `workflow` 权限的令牌把它复制到 `.github/workflows/ci.yml` 并推送，当前发布令牌缺少该权限，因此远端尚未运行此工作流，不要删除或弱化检查来绕过权限。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.26-hotfix.2` 继续沿用该 CalVer 政策。
 
 ## 常见坑
 

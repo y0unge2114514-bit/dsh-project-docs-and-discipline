@@ -91,7 +91,7 @@ function fakeCtx({ agent, session }) {
       if (name === 'agentDefaultModel') return { currentSelection: () => undefined }
       return undefined
     },
-    on(name, fn) { return () => {} },
+    on() { return () => {} },
     once() { return () => {} },
     emit() {},
     tools: {

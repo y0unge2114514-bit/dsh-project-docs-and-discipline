@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const DEFAULT_STORE = process.env.DSH_DOCS_STORE || ''
+const B = String.fromCharCode(92)
 
 const BEGIN = '<!-- kb-pointer:begin -->'
 const END = '<!-- kb-pointer:end -->'

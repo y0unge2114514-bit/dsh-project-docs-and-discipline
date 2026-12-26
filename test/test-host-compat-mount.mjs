@@ -43,7 +43,7 @@ function fakeCtx(options = {}) {
   const guards = []
   const handlers = []
   const ctx = {
-    effect(fn, label) {
+    effect(fn) {
       const dispose = fn()
       // Cordis rejects any effect result that is not a function, nullish, or thenable.
       if (dispose !== undefined && dispose !== null && typeof dispose !== 'function' && typeof dispose?.then !== 'function') {

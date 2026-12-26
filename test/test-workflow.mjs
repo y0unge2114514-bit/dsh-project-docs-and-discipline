@@ -33,7 +33,9 @@ function ok(name, cond) {
 function cleanup() {
   try {
     fs.rmSync(tempStore, { recursive: true, force: true })
-  } catch {}
+  } catch {
+    // 临时测试目录清理失败不阻断用例执行。
+  }
 }
 
 const { apply } = await import('../lib/index.js')
@@ -54,7 +56,7 @@ function makeCtx({ storeDir, agents = [], sessions = {} }) {
   const ctx = {
     get: (name) => {
       if (name === 'projectDocs') return { storeDir, config: {} }
-      if (name === 'agents') return { list: () => agents, currentInitiator: () => ({ id: 'lead' }) }
+      if (name === 'agents') return { list: () => agents, get: (id) => agents.find((agent) => agent.id === id), currentInitiator: () => ({ id: 'lead' }) }
       if (name === 'sessions') return { get: (id) => sessions[id] }
       if (name === 'systemPrompt') return { section: (s) => sections.push(s) }
       return undefined
@@ -86,6 +88,7 @@ const BASE_CONFIG = {
   linkGuard: false,
   circuitBreaker: false,
   proofGate: false,
+  projectBinding: false,
 }
 
 function runScenario(name, config, setup) {
@@ -179,6 +182,80 @@ ok(
   'planGate:false 时不返回计划提醒',
   !c.guards.some((fn) => fn({ agent: { id: 'agent-x' }, name: 'write' }) === PLAN_GATE_MESSAGE),
 )
+
+// ---------------------------------------------------------------- scenario D
+// 回归：plan gate 在「用户确认仍在有效期内」时调用 noteGate 记账（原先把
+// noteGate 定义在 supervisorOn 块内，已确认路径会 ReferenceError）。
+const store = await import('../lib/store.js')
+const { recordConfirmation } = await import('../lib/confirmations.js')
+const confirmedRoot = path.join(tempStore, 'confirmed-project')
+await store.createProject(tempStore, { id: 'confirmed-project', title: 'Confirmed', root: confirmedRoot, seed: false })
+recordConfirmation({ storeDir: tempStore, project: 'confirmed-project', scopeKey: 'confirmed-project', text: '按这个范围继续' })
+const steered = []
+// Live agents that exist when the plugin mounts are exempt from the plan gate
+// (their current turn must not be interrupted). Register the agent after apply,
+// as the host does for a new session, so this test exercises the guard itself.
+const dAgents = []
+const dSteer = runScenario(
+  'D',
+  { ...BASE_CONFIG, behaviourGuards: false, planGate: true, supervisor: false, conclusionFirst: false, confirmationGate: true },
+  () => ({
+    storeDir: tempStore,
+    agents: dAgents,
+    sessions: { 'agent-confirmed': { header: { origin: 'main', cwd: confirmedRoot }, ownEvents: () => [] } },
+  }),
+)
+dAgents.push({ id: 'agent-confirmed', steer: (message) => steered.push(message), model: { current: () => ({ provider: 'test', model: 'fake' }) } })
+await new Promise((resolve) => setTimeout(resolve, 100))
+let dError
+let dOutcome
+let dSteered
+const dBlocked = []
+for (const fn of dSteer.guards) {
+  steered.length = 0
+  try {
+    const outcome = fn({ agent: { id: 'agent-confirmed' }, name: 'write', arguments: { file_path: path.join(confirmedRoot, 'a.txt') } })
+    if (outcome !== undefined) {
+      dBlocked.push(outcome)
+    }
+    if (steered.length > 0) {
+      dOutcome = outcome
+      dSteered = steered[0]
+      break
+    }
+  } catch (error) {
+    dError = error
+  }
+}
+ok('已确认项目复用范围：plan gate 放行、不抛 ReferenceError、未被其他门禁拦', dError === undefined && dOutcome === undefined && dSteered !== undefined && dBlocked.length === 0)
+const noticeText = (notice) => (typeof notice === 'string' ? notice : Array.isArray(notice?.content) ? notice.content.map((part) => part?.text || '').join('\n') : '')
+ok('已确认项目复用范围：conclusionFirst:false 时把复用说明发给该 agent', noticeText(dSteered).includes('用户确认仍在'))
+
+const eAgents = []
+const dSilent = runScenario(
+  'E',
+  { ...BASE_CONFIG, behaviourGuards: false, planGate: true, claimGuard: false, supervisor: true, confirmationGate: true },
+  () => ({
+    storeDir: tempStore,
+    agents: eAgents,
+    sessions: { 'agent-silent': { header: { origin: 'main', cwd: confirmedRoot }, ownEvents: () => [] } },
+  }),
+)
+eAgents.push({ id: 'agent-silent', steer: () => { throw new Error('默认结论优先模式不应当场 steer') }, model: { current: () => ({ provider: 'test', model: 'fake' }) } })
+await new Promise((resolve) => setTimeout(resolve, 100))
+let silentError
+const silentBlocked = []
+for (const fn of dSilent.guards) {
+  try {
+    const outcome = fn({ agent: { id: 'agent-silent' }, name: 'write', arguments: { file_path: path.join(confirmedRoot, 'b.txt') } })
+    if (outcome !== undefined) {
+      silentBlocked.push(outcome)
+    }
+  } catch (error) {
+    silentError = error
+  }
+}
+ok('已确认项目复用范围：默认静默记账也能放行（不 steer、不抛错、不拦）', silentError === undefined && silentBlocked.length === 0)
 
 cleanup()
 console.log(`\n${passed} passed, ${failed} failed`)

@@ -36,7 +36,9 @@ function ok(name, cond) {
 function cleanup() {
   try {
     fs.rmSync(tempStore, { recursive: true, force: true })
-  } catch {}
+  } catch {
+    // 清理失败不阻断冒烟：临时目录留给下一次启动再删。
+  }
 }
 
 async function main() {
@@ -168,7 +170,9 @@ async function main() {
   for (const fn of effectFns) {
     try {
       fn()
-    } catch {}
+    } catch {
+      // 单个 effect 失败由后续断言报告，不在这里中断全部注册。
+    }
   }
 
   // Now check that the sync function in installSupervisorContext would

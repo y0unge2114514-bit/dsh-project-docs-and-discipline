@@ -119,7 +119,7 @@ async function call(references, { method = 'GET', path, body }) {
   const started = Date.now()
   await prefix.handler(request, response)
   const ms = Date.now() - started
-  let parsed = null
+  let parsed
   try {
     parsed = JSON.parse(text)
   } catch {

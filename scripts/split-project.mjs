@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { mergeSections, parseSections, renderSections, replaceWithPointers, selectSections, summarize } from '../lib/split-sections.js'
+import { mergeSections, parseSections, replaceWithPointers, selectSections, summarize } from '../lib/split-sections.js'
 import { createProject, projectPaths, readDoc, writeDoc } from '../lib/store.js'
 
 const PLUGIN_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -128,7 +128,7 @@ async function main() {
 
   const stats = summarize(picked)
   let targetTitle = options.title ?? options.to
-  let targetExists = false
+  let targetExists
   try {
     const paths = projectPaths(storeDir, options.to)
     targetExists = fs.existsSync(paths.root)
@@ -139,7 +139,9 @@ async function main() {
     try {
       const meta = JSON.parse(fs.readFileSync(path.join(projectPaths(storeDir, options.to).root, 'meta.json'), 'utf8'))
       if (typeof meta.title === 'string' && meta.title !== '') targetTitle = meta.title
-    } catch {}
+    } catch {
+      // 目标 meta.json 缺失或损坏时保留 options.title / options.to 推得的标题。
+    }
   }
 
   console.log(`来源：${options.from} / ${options.doc}（${sourceDoc.content.split('\n').length} 行）`)

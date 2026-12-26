@@ -1,0 +1,41 @@
+# 启用方式：由具备 workflow 权限的令牌把本文件复制到 .github/workflows/ci.yml 并推送（或在 GitHub 网页新建该路径的工作流）。
+# 当前发布令牌没有 workflow 权限，因此远端尚未运行该工作流；不要因为缺少权限而删除或弱化检查。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install test dependencies
+        run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Privacy scan
+        run: npm run privacy
+      - name: Unit and mount tests
+        run: npm test
+      - name: Smoke tests
+        run: npm run smoke

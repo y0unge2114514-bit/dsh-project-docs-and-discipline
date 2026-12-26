@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url'
 import {
   breakerKey,
   emptyState,
-  failureScopeOf,
   formatTrigger,
   isWriteBlocked,
   recordFailure,

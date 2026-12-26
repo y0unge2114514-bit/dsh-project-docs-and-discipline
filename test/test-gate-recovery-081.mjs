@@ -8,7 +8,6 @@
 //   6. 断路器 / 认领消息末尾给可复制的调用示例
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +22,6 @@ import {
   missingEvidenceMessage,
   evidenceFixTemplate,
   verifyFailureMessage,
-  DIMENSION_LABELS,
 } from '../lib/evidence-policy.js'
 import {
   claimDecision,

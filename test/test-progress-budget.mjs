@@ -26,18 +26,6 @@ async function test(name, fn) {
   }
 }
 
-function feed(categories) {
-  let state = emptyBudget()
-  let last = null
-  for (const category of categories) last = noteCall(state, category, '2026-12-07T00:00:00.000Z')
-  for (const category of categories) {
-    const outcome = noteCall(state, category, '2026-12-07T00:00:00.000Z')
-    state = outcome.state
-    last = outcome
-  }
-  return last
-}
-
 await test('写成功算推进', () => {
   assert.equal(classifyCall({ toolName: 'write', failed: false }), 'progress')
 })

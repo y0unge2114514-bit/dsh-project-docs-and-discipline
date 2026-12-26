@@ -19,12 +19,10 @@
  *   node scripts/kb-migrate.mjs --store <dir>  # explicit store root
  */
 
-import path from 'node:path'
 import process from 'node:process'
 import {
   ensureKbDirs,
   createResource,
-  getResource,
   listResources,
   refreshAllViews,
   kbPaths,

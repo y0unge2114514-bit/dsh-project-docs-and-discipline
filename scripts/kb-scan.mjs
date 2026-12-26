@@ -99,14 +99,6 @@ function gbIn(text) {
   return found
 }
 
-function gather(store) {
-  const snap = kb.kbSnapshot ? kb.kbSnapshot(store) : null
-  if (snap) return snap
-  // kb.js exposes listResources; getResource is the only way to read value and
-  // notes, so walk the index once and hydrate.
-  return { hydrated: false }
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (!fs.existsSync(path.join(options.store, 'kb'))) {

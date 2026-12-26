@@ -5,7 +5,6 @@
  * 45 migrated entries render the way an agent would read them.
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import * as kb from '../lib/kb.js'
 
