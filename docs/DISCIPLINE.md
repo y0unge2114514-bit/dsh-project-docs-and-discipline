@@ -466,7 +466,7 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 1. 对外只写「流程可审计」「机械辅助」，不写「可验证正确性」或暗示能保证正确性；不承诺零误拦、零失败，也不承诺让低能力模型变得可靠。门禁是启发式流程纪律，可能误拦，也可以被有同等文件权限的 Agent 绕过。
 2. README 的「安全模型与信任边界」必须保留六条限制：不是安全沙箱；本地数据明文；隐私扫描是启发式；网络面依赖宿主鉴权；机器取证有限；平台范围（Windows 真实 Host 为主，Linux CI 只证明 Node 层逻辑）。
-3. 静态检查进入质量门：`eslint.config.js` + `npm run lint`；双平台 CI 工作流模板放在 `docs/ci-workflow.yml`（Windows 与 Ubuntu 上先 `npm install` 再 lint / privacy / test / smoke）。向 GitHub 推 `.github/workflows/**` 需要令牌具备 `workflow` 权限；当前发布令牌没有该权限，故远端尚未启用 CI，缺权限时不要删除或弱化工作流，也不要把模板说成已在运行。
+3. 静态检查进入质量门：`eslint.config.js` + `npm run lint`；双平台 CI 工作流位于 `.github/workflows/ci.yml`（Windows 与 Ubuntu 上先 `npm install --ignore-scripts` 再 lint / privacy / test / smoke），在推送到 main、拉取请求或手动触发时由 GitHub Actions 实际运行；`docs/ci-workflow.yml` 是其文档镜像。以 Actions 的真实运行结果为准，不要删除或弱化工作流，也不要在未看到运行结果时宣称 CI 已通过。
 4. 修 `lib/index.js` 计划门禁在「用户确认仍在有效期」时调用 `noteGate` 抛 `ReferenceError` 的回归（`silentStates` / `noteGate` 必须在 `supervisorOn` 之外声明）；新增 `test-workflow.mjs` 场景覆盖有效确认与过期确认两条路径。单测需模拟「apply 后才创建的 agent」，因为已存在的活 Agent 会被计划门禁按设计豁免。
 5. 版本仍遵循 CalVer `YY.MM.DD` + 同日 `-hotfix.N`；本次 `26.12.26-hotfix.2` 对应构建 `20261226-3`。
 

@@ -1,5 +1,4 @@
-# 启用方式：由具备 workflow 权限的令牌把本文件复制到 .github/workflows/ci.yml 并推送（或在 GitHub 网页新建该路径的工作流）。
-# 当前发布令牌没有 workflow 权限，因此远端尚未运行该工作流；不要因为缺少权限而删除或弱化检查。
+# 文档镜像；实际生效的是 .github/workflows/ci.yml（2026-12-27 起随 main 自动运行）。两处保持同步，不要删除或弱化检查。
 name: CI
 
 on:

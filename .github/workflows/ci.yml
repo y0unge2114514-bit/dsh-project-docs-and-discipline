@@ -1,0 +1,40 @@
+# 双平台质量门：Node 22；装依赖（不运行安装脚本）、lint、隐私扫描、单元/挂载测试、冒烟测试。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install test dependencies
+        run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Privacy scan
+        run: npm run privacy
+      - name: Unit and mount tests
+        run: npm test
+      - name: Smoke tests
+        run: npm run smoke

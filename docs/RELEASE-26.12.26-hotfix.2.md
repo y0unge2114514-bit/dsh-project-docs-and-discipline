@@ -15,4 +15,5 @@
 - `npm run smoke`：统一信息库、挂载、会话冒烟全部通过（exit 0）。
 - 改动文件定向隐私扫描 0 命中。
 - 平台限制：Windows 上已实测真实 Host；Ubuntu 仅作为 CI 模板目标，尚未在远端实际运行（见下条）。
-- 已知限制：推送 `.github/workflows/**` 需要 GitHub 令牌具备 `workflow` 权限；当前发布令牌没有该权限，因此 `.github/workflows/ci.yml` 尚未推送到远端，CI 模板只保存在 `docs/ci-workflow.yml` 和本地分支 `ci-workflow`/`remediation-26-12-26`，不能宣称远端 CI 已运行。启用步骤写在 README 与模板首行注释里。发布说明与证据为自述，须以实际命令输出为准。
+- 已知限制（发布时）：推送 `.github/workflows/**` 需要 GitHub 令牌具备 `workflow` 权限；发布当时令牌没有该权限，因此 `.github/workflows/ci.yml` 尚未推送到远端，CI 模板只保存在 `docs/ci-workflow.yml` 和本地分支 `ci-workflow`/`remediation-26-12-26`，不能宣称远端 CI 已运行。启用步骤写在 README 与模板首行注释里。发布说明与证据为自述，须以实际命令输出为准。
+- 后续记录（2026-12-27）：用户更换令牌后，已把工作流放入 `.github/workflows/ci.yml` 并推送到 main；实际启用与首次运行结果见后续提交与 WORKLOG。
