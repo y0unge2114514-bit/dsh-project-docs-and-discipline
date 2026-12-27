@@ -94,7 +94,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 | action | 作用 |
 | --- | --- |
-| `status` | 当前 Host 构建号 / pid / 生效开关 / client 构建关系；`host_compat` 列出宿主能力降级诊断；`environment_facts` 给出凭据文件、git worktree、profile 备份事实；`store_source` / `store_dir` 标明当前读的库；`memory_compaction` 汇总压缩事件 |
+| `status` | 当前 Host 构建号 / pid / 生效开关 / client 构建关系；`host_compat` 列出宿主能力降级诊断；`task_bus` 显示宿主后台任务是否可用与本地 / 宿主任务数量；`environment_facts` 给出凭据文件、git worktree、profile 备份事实；`store_source` / `store_dir` 标明当前读的库；`memory_compaction` 汇总压缩事件 |
 | `tool_stats` | 各工具调用次数 / 返回字节 / 重复次数——先度量再优化 |
 | `recall` | 按 `query` / `memory_kind` 召回 L1 事实，默认排除已 superseded 的旧事实 |
 | `list_gate_cards` | 列出项目的运行时门禁卡片 |
@@ -213,6 +213,8 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ### 宿主兼容与防失忆
 
 - `lib/host-compat.js` 收口插件与宿主的所有边界：读取服务、注册工具 / 门禁 / 路由 / 提示词、事件监听失败只降级对应能力，诊断写入 `status.host_compat`（最多 50 条）。HTTP 路由显式声明 `auth: "required"`，依赖 DSH `>=0.2.3` 的 `webserver/authorize`。
+- 后台任务总线优先使用宿主 `jobs.start`，按宿主契约提交 `JobOutcome`（`completed` / `failed` / `killed`），`status.task_bus` 与 `/api/jobs` 都能看到**由本插件提交给宿主**的任务；宿主服务缺失或形状不符时回落进程内 LRU 50 条，并把原因写入 `status.host_compat`。`jobs` 不改变门禁判定，只承载后台任务状态；其他来源直接提交给宿主的任务不在这张插件任务表里。
+- 2026-12-27 按 DSH `0.4.0-rc.1` 升级指南与宿主包逐项对账：插件使用的工具注册、门禁、路由、系统提示、事件、会话、模型选择与槽位 API 均仍存在；修复的是 `jobs` 的返回契约，不是删门禁或改规则。核对范围、结论与真实 Host 验收见 [docs/COMPAT-DESIGN-26.12.25.md](docs/COMPAT-DESIGN-26.12.25.md) 第 7 节。
 - `store-locator`：显式配置 `storeDir` 时写入稳定指针 `~/.dsh/project-docs-store.json`（可用 `DSH_PROJECT_DOCS_POINTER` 覆盖）。若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status.store_source` 标明 `config` / `pointer` / `default`。
 - `environment_facts`：实时返回 `secrets`（只列文件名、字节数、令牌类型，不读取或回显正文）、`git`（当前会话绑定目录的分支、HEAD、是否 linked worktree、未提交改动）、`profile`（`cordis.patch.yml` 字节数/行数与同目录备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
 - 机械提醒：GitHub 401/403 时列出候选令牌文件（`GITHUB_TOKEN_FILE` 可指定）；重启 Host 或写 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内；`status.environment_facts.cwd` 优先使用当前会话绑定目录。
@@ -306,7 +308,7 @@ npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.26-hotfix.2` 继续沿用该 CalVer 政策。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.27` 继续沿用该 CalVer 政策。
 
 ## 常见坑
 

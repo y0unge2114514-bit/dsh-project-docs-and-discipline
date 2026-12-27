@@ -181,3 +181,45 @@ export function safeSection(systemPrompt, spec, compat)
 3. `status.host_compat` 能列出降级能力与原因。
 4. 现有 57 个测试文件 + 新增兼容测试全部通过；`privacy-scan` 0 命中。
 5. 在真实 Host 重启后验证 `host_build` 与 `host_compat`；未重启前不宣称运行态生效。
+
+## 7. DSH `0.4.0-rc.1` 兼容审计补记（2026-12-27）
+
+本节记录大版本更新后的第二轮核对。**它只加固宿主调用边界，不改变任何门禁判定规则。**
+
+### 7.1 取证范围
+
+- 读取官方升级指南（DSH 安装包 `docs/upgrade-guide/README.md`）中与插件边界可能相交的条目，覆盖 `0.4.0-alpha.3` 到引擎下限 `0.2.3-alpha.2`；其中重点核对 `tool-registry-roots`、`responsive-standard-props` / `theme-standard-prop` / `usePresentation` 与 React 19 条目。
+- 从 DSH 安装 asar **只读提取** `@deepseek-ai/dsh-tools`、`dsh-host-webserver`、`dsh-jobs`、`dsh-jobs-local`、`dsh-agent`、`dsh-agent-default-model`、`dsh-client-ui-slots` 等包的 `lib/index.js`，与插件实际调用点逐项对照；不改 DSH、宿主源码或 profile。
+- 插件侧检索：`lib/` 没有 `@deepseek-ai/*` 运行时 import，只用 Node 内置模块与自家模块；客户端只用 `React.createElement`，未使用 `ReactDOM`、`findDOMNode`、`UNSAFE_*`、旧生命周期或手工构造 Slot 的完整 props。
+
+### 7.2 对账结果
+
+| 插件用到的宿主的边界 | rc1 实测形状 | 结论 |
+| --- | --- | --- |
+| `ctx.tools.register(tool)` / `ctx.tools.guard(fn)` | 仍存在；本插件不传已移除的 `{ when }`，不调用内部执行器根 | 兼容；已用 `safeRegisterTool` / `safeGuard` 保底 |
+| `ctx.webServer.register(route)` / `getOrigin()` | 仍存在；路由默认 `auth: "required"`，本插件显式声明并用宿主鉴权 | 兼容；不自行降级成匿名路由 |
+| `ctx.systemPrompt.section(...)` | 仍要求有限数值 `order`，插件 900/800 合法 | 兼容；已用 `safeSection` 保底 |
+| `ctx.on(event, handler)` 与系统提示组装 | 插件监听的 `agent/created`、`agent/disposed`、`tools/result`、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step`、`agent/turn-stopping`、`system-prompt/assemble` 均仍存在；不传已移除的 prepend 参数 | 兼容；已用 `safeOn` 做异常隔离 |
+| `ctx.sessions.get(agentId)`、`agentRegistry.get/list/currentInitiator`、`agent.ctx`、`agent.model.current()`、`agentDefaultModel.currentSelection()`、`agentTeams.listTasks()` | 返回结构与插件读取字段相符（`header`、`ownEvents()`、模型选择 `provider/id/reasoningEffort`） | 兼容；缺失时仍由宿主能力探针降级 |
+| 客户端 `slots.inject([...])` / `slots.register(...)`、共享 React | 插件只声明注入、不手工组装 props；不使用 React 已移除 API；无自有 React 依赖 | 兼容 |
+| `ctx.get('jobs')` 与 `jobs.start()` | 服务存在，但**插件原来的返回值不符合 rc1 `JobOutcome` 契约** | 固定接口缺陷，见 7.3 |
+
+`lib/index.js` 中仍有若干 `try { ctx.get('agents' | 'agentDefaultModel' | 'agentTeams' | 'fetch') }` 的直接读取。它们是局部可选能力探针，对缺失/抛错已经降级，不注册宿主生命周期对象；因此本轮不机械改写，避免无收益的改动扩大范围。进入 `apply()` 的 `jobs` 则改走 `safeGet`，失败会留下 `status.host_compat` 诊断。
+
+### 7.3 修复：宿主后台任务返回值契约
+
+- **问题**：`lib/async-tasks.js` 的宿主分支把 promise 包装成 `{ done, cancel }`，resolved 值沿用插件内部形状 `{ state: 'done', result, ms, log }`；但 rc1 `LocalJobRegistry` 的 `hooks.done` 期待 `JobOutcome { status: 'completed' | 'failed' | 'killed', result?: string, detail?: string }` 并直接把 `outcome.status` 写入 job status。原实现会让宿主任务状态落空，且只记在进程内 `local` 表，导致 `/api/jobs` 看不到、回执读不到、取消状态不准确。
+- **修法**（只动插件自己的适配层）：
+  - 向宿主提交标准 `JobOutcome`：成功 `completed`（`result` 转成字符串并截到 4000 字符），失败 `failed`（`detail` 记录错误摘要），取消 `killed`；
+  - 任务真正启动延后到 `start()` 返回非空 job id 且宿主已同步调用 `run()` 之后，避免「宿主受理失败但任务已经执行」造成重复执行；`hostId` 或 `invoked` 不成立则回落进程内任务表；
+  - 宿主受理成功的任务在 `trackedHost` 留影子记录（上限沿用配置的 `limit`），`bus.get/list` 与 `/api/jobs` 都能查到；纯本地任务仍以 `local_size` 区分，不占本地名额；
+  - 取消后立刻把消费者 promise 结算为 `failed` 并向宿主提交 `killed`，迟到的完成/失败结果不再翻转终态；
+  - `taskBus.diagnostics()` 暴露 `host_jobs_available`、`preferred_mode`、`local_size`、`host_tracked`、`limit`；`project_docs status.task_bus` 实时返回它；`status.host_compat` 记录 `jobs` 探针失败原因。
+- **已知边界**：`/api/jobs` 展示的是**本插件**创建并追踪的任务（本地或宿主模式），不是全应用所有 Job 的全局视图；本地模式仍是进程内 LRU 50 条，不落盘，进程重启即清空。
+
+### 7.4 回归与隐私核验
+
+- 契约回归：`test/test-async-tasks.mjs` 20 项通过（覆盖宿主完成结果字符串、失败 detail、`get/list` 可见且 `local_size=0`、取消变 `killed` 且迟到结果不翻状态）；`test/test-host-compat.mjs` 14 项、`test/test-host-compat-mount.mjs` 15 项通过（覆盖 `jobs` 缺失→降级、形状不符→降级、存在→host 模式）。`test/test-confirmations.mjs` 的事件注册断言已同步接受 `onHost('agent/pre-step'` 包装形式。
+- 全量：`npm run lint` 0 error；`npm test` 65 个测试文件全部 exit 0；`npm run smoke` 18 + 9 + 9 项通过。
+- 隐私：`node scripts/privacy-scan.mjs --json` 全仓 223 处命中，其中 `.agents/worktrees/**` 历史归档里的扫描器副本 146 处、用户未跟踪 `.tmp-feedback.md` 77 处；当前 `lib/**`、`test/**`、`docs/**`、`scripts/**`、`README.md`、`package.json` 无命中。没有加白名单、没有改动或删除用户未跟踪文件。
+- 版本：`package.json` 升至 `26.12.27`，`HOST_BUILD` / `CLIENT_BUILD` 同步为 `20261227-1`。**截至写入本节时真实 Host 仍运行旧构建**，运行态验收结果见 `docs/RELEASE-26.12.27.md` 的「真实 Host 验收」。
