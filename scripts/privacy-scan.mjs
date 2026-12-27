@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// no-param-merge: 既有隐私扫描器只扩忽略清单，不新建脚本；CI 的 npm install 会生成被 .gitignore 忽略的依赖锁文件。
 /**
  * Pre-publication privacy scanner.
  *
@@ -356,8 +357,20 @@ const PRIVATE_WORDS = [
 /** Chinese business vocabulary specific to this workspace. */
 const PRIVATE_CHINESE = ['私人网盘', '羊村', '智慧树', '课表胶囊', '情绪分析', '军机处', '南宁机', '南宁游戏', '教学课件']
 
-/** Files that never ship. */
-const SKIP_FILES = [/^\.integrity-manifest\.json$/, /^\.fix-test-ids\.mjs$/]
+// no-param-merge: 既有隐私扫描器只扩忽略清单，不新建脚本。
+/**
+ * Files that never ship or are generated third-party metadata.
+ * package-lock.json / pnpm-lock.yaml are gitignored dependency lockfiles created by
+ * `npm install` (including in CI); their public sponsor/donate URLs and integrity
+ * hashes are not project content. Skipping them keeps the scan strict for source,
+ * docs, tests and workflows without flagging generated dependencies.
+ */
+const SKIP_FILES = [
+  /^\.integrity-manifest\.json$/,
+  /^\.fix-test-ids\.mjs$/,
+  /^package-lock\.json$/,
+  /^pnpm-lock\.yaml$/,
+]
 
 /**
  * The privacy test suite must embed fake secrets and fake names — that is how it
