@@ -30,8 +30,10 @@ async function test(name, fn) {
 /** 假宿主 jobs 服务：记录 spec，按 dsh-jobs-local 的方式同步调用 spec.run。 */
 function fakeHostJobs({ failWith = null, id = 'update-abc123' } = {}) {
   const calls = []
+  const hooks = []
   return {
     calls,
+    hooks,
     start(spec) {
       calls.push(spec)
       if (failWith) {
@@ -40,7 +42,7 @@ function fakeHostJobs({ failWith = null, id = 'update-abc123' } = {}) {
         throw error
       }
       // 真实 registry 在 start() 内同步调用 spec.run(handle)（dsh-jobs-local :445）
-      spec.run({ append() {}, updateProgress() {} })
+      hooks.push(spec.run({ append() {}, updateProgress() {} }))
       return id
     },
   }
@@ -76,6 +78,78 @@ await test('start: 走宿主 jobs 时透传 kind 与 label 并回 host 模式', 
   assert.equal(hostJobs.calls[0].kind, 'update')
   assert.equal(hostJobs.calls[0].label, 'pull update')
   await task.done
+})
+
+await test('host: hooks.done 返回 rc1 JobOutcome，对象结果收窄为字符串', async () => {
+  const hostJobs = fakeHostJobs({ id: 'update-rc1' })
+  const bus = createTaskBus({ hostJobs })
+  const task = bus.start({
+    kind: 'update',
+    label: 'pull update',
+    run: async () => ({ ok: true, head: 'abc123' }),
+  })
+
+  const hooks = hostJobs.hooks[0]
+  assert.equal(typeof hooks.cancel, 'function', '宿主 JobHooks 必须带 cancel')
+  const outcome = await hooks.done
+  assert.equal(outcome.status, 'completed')
+  assert.equal(typeof outcome.result, 'string')
+  assert.match(outcome.result, /abc123/)
+  const settled = await task.done
+  assert.equal(settled.state, 'done')
+  assert.deepEqual(settled.result, { ok: true, head: 'abc123' })
+})
+
+await test('host: 失败时 JobOutcome.status=failed 且 detail 带原因', async () => {
+  const hostJobs = fakeHostJobs()
+  const bus = createTaskBus({ hostJobs })
+  const task = bus.start({
+    kind: 'update',
+    label: 'boom',
+    run: async () => { throw new Error('fetch failed') },
+  })
+
+  const outcome = await hostJobs.hooks[0].done
+  assert.equal(outcome.status, 'failed')
+  assert.match(outcome.detail, /fetch failed/)
+  assert.equal((await task.done).state, 'failed')
+})
+
+await test('host: 任务可被 bus.get/list 看见，但不占本地 LRU', async () => {
+  const hostJobs = fakeHostJobs({ id: 'update-visible' })
+  const bus = createTaskBus({ hostJobs })
+  const task = bus.start({ kind: 'update', label: 'visible', run: async () => 'ok' })
+  await task.done
+  await hostJobs.hooks[0].done
+
+  assert.equal(bus.get('update-visible').label, 'visible')
+  assert.equal(bus.get('update-visible').mode, 'host')
+  assert.deepEqual(bus.list(10).map((row) => row.id), ['update-visible'])
+  assert.equal(bus.localSize(), 0)
+})
+
+await test('host: cancel 立即结算 JobOutcome 为 killed，并让任务失败结束', async () => {
+  let release
+  const hostJobs = fakeHostJobs({ id: 'update-cancel' })
+  const bus = createTaskBus({ hostJobs })
+  const task = bus.start({
+    kind: 'update',
+    label: 'cancel me',
+    run: () => new Promise((resolve) => { release = resolve }),
+  })
+
+  const hooks = hostJobs.hooks[0]
+  await new Promise((resolve) => setImmediate(resolve))
+  hooks.cancel('用户取消')
+  const outcome = await hooks.done
+  assert.equal(outcome.status, 'killed')
+  assert.match(outcome.detail, /用户取消|取消/)
+  const settled = await task.done
+  assert.equal(settled.state, 'failed')
+  assert.match(settled.error, /cancel|取消/)
+  release('late result')
+  await Promise.resolve()
+  assert.equal(bus.get('update-cancel').state, 'failed', '取消后迟到的结果不能把状态改回 done')
 })
 
 await test('start: 宿主抛 JOB_CONTROLLER_UNAVAILABLE 时降级为本地', async () => {

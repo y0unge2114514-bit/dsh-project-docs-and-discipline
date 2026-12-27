@@ -79,6 +79,7 @@ function fakeCtx(options = {}) {
       if (service === 'agentDefaultModel') {
         return { currentSelection: () => options.selection }
       }
+      if (service === 'jobs') return options.jobs
       if (service === 'sessions') {
         return { get: (id) => (options.sessions ?? {})[id] }
       }
@@ -251,6 +252,34 @@ await test('status 暴露 environment_facts，机械提醒门禁在缺备份时�
     else process.env.DSH_PROFILE_DIR = oldProfile
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+await test('status 暴露 task_bus 诊断：无 jobs 服务时为 local，并记入 host_compat', async () => {
+  const { ctx, registered } = fakeCtx()
+  plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-local-none') })
+  const status = await registered.get('project_docs').execute({ action: 'status' })
+  assert.equal(status.task_bus.host_jobs_available, false)
+  assert.equal(status.task_bus.preferred_mode, 'local')
+  const probe = status.host_compat.find((item) => item.capability === 'get:jobs')
+  assert.ok(probe, `host_compat 缺 get:jobs：${JSON.stringify(status.host_compat)}`)
+  assert.equal(probe.status, 'unavailable')
+})
+
+await test('status 暴露 task_bus 诊断：jobs.start 可用时优先 host', async () => {
+  const { ctx, registered } = fakeCtx({ jobs: { start() { return 'job-1' } } })
+  plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-host-ok') })
+  const status = await registered.get('project_docs').execute({ action: 'status' })
+  assert.equal(status.task_bus.host_jobs_available, true)
+  assert.equal(status.task_bus.preferred_mode, 'host')
+  const probe = status.host_compat.find((item) => item.capability === 'get:jobs')
+  assert.ok(probe, 'host_compat 缺 get:jobs')
+  assert.equal(probe.status, 'ok')
+})
+
+await test('jobs 服务形状不符时安全降级并记录，不影响注册', () => {
+  const { ctx, registered } = fakeCtx({ jobs: { start: 'not-a-function' } })
+  assert.doesNotThrow(() => plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-bad-shape') }))
+  assert.ok(registered.has('project_docs'))
 })
 
 await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 status', async () => {
