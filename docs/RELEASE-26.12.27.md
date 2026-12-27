@@ -18,9 +18,9 @@
 
 ## 真实 Host 验收
 
-- 待办：当前运行 Host 是 `20261226-3 · pid 19256`，重启后应加载 `20261227-1`。重启后执行 `project_docs({ action: "status" })`，核对：
-  - `host_build: 20261227-1`、`build_match: match`；
-  - `task_bus.host_jobs_available: true`、`preferred_mode: "host"`；
-  - `host_compat` 没有 `jobs` 降级；
-  - 再以活跃认领做一次写文档 / kb 写入语义回归。
-- 未重启前，以上运行态结论均为待验证，不能宣称已在新 Host 生效。
+- 用户重启 DSH 后，2026-12-27 实测 `project_docs({ action: "status" })`：
+  - `host_build: 20261227-1`、`pid: 13972`、启动时间 `2026-12-27T08:16:33.873Z`，`client_build: 20261227-1`、`build_match: match`；
+  - `host_compat` 列出的能力均为 `ok`，`jobs` 没有降级；
+  - `task_bus`: `host_jobs_available: true`、`preferred_mode: "host"`、`local_size: 0`、`host_tracked: 0`、`limit: 50`；
+  - 重启后的文档读写继续通过真实 `project_docs` 工具并在活跃认领下完成，见项目 WORKLOG。
+- **边界**：宿主路由要求鉴权，直接请求本机 `/project-docs/api/update` 返回 401，因此没有通过真实 HTTP 触发一个后台任务。`JobOutcome` 成功、失败、取消与可见性由 `test/test-async-tasks.mjs` 的契约回归验证，`status.task_bus` 证明真实 Host 已解析到 `jobs` 服务；本版不宣称已对真实任务做过端到端验收。
