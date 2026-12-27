@@ -297,7 +297,7 @@ await check('claim_work requires an agent and a scope', async () => {
 })
 
 await check('guard: normalizePath folds slashes, runs and trailing separators', async () => {
-  assert.equal(normalizePath('D:/A//B\\'), 'd:\\a\\b')
+  assert.equal(normalizePath('D:/A//B\\', 'win32'), 'd:\\a\\b')
   assert.equal(normalizePath(''), '')
   assert.equal(normalizePath(undefined), '')
 })
@@ -307,15 +307,15 @@ await check('guard: nested project root wins over its parent', async () => {
     { id: 'workspace', root: 'D:\\work' },
     { id: 'netdisk', root: 'D:\\work\\proj-netdisk' },
   ]
-  assert.equal(projectForContext(roots, 'D:\\work\\proj-netdisk\\outbox', {}), 'netdisk')
-  assert.equal(projectForContext(roots, 'D:\\work\\other', {}), 'workspace')
-  assert.equal(projectForContext(roots, 'D:\\Elsewhere', {}), undefined)
+  assert.equal(projectForContext(roots, 'D:\\work\\proj-netdisk\\outbox', {}, 'win32'), 'netdisk')
+  assert.equal(projectForContext(roots, 'D:\\work\\other', {}, 'win32'), 'workspace')
+  assert.equal(projectForContext(roots, 'D:\\Elsewhere', {}, 'win32'), undefined)
 })
 
 await check('guard: an absolute path inside tool arguments locates the project', async () => {
   const roots = [{ id: 'netdisk', root: 'D:\\work\\proj-netdisk' }]
   const args = { command: 'node push.mjs "D:/work/proj-netdisk/outbox/batch-1"' }
-  assert.equal(projectForContext(roots, 'D:\\work', args), 'netdisk')
+  assert.equal(projectForContext(roots, 'D:\\work', args, 'win32'), 'netdisk')
 })
 
 await check('guard: activeOnly drops expired claims', async () => {
