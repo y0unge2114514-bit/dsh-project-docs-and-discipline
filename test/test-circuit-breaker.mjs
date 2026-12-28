@@ -50,6 +50,7 @@ test('isSoftFailure: 参数校验类错误不计入', () => {
   assert.equal(isSoftFailure('invalid arguments: project is required'), true)
   assert.equal(isSoftFailure('missing required parameter: evidence'), true)
   assert.equal(isSoftFailure('参数错误：project 不能为空'), true)
+  assert.equal(isSoftFailure('project_docs_write claim_work 失败：认领人（agent） 不能为空'), true)
   assert.equal(isSoftFailure('schema validation failed for input'), true)
   assert.equal(isSoftFailure('unknown action: foo'), true)
 })

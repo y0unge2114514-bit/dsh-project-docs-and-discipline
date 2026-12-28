@@ -13,6 +13,7 @@ import {
   classifyRisk,
   normalizeClaimPaths,
   pathMatchesPattern,
+  targetsOf,
 } from '../lib/risk-policy.js'
 
 let passed = 0
@@ -241,6 +242,57 @@ test('shell 写命令：目标落在他人认领 → hard；无路径的构建�
     others: [otherClaim],
   })
   assert.equal(build.level, 'soft')
+})
+
+test('shell 提取：MIME、HTTP 头、正则字面量与中文普通文本不算写目标', () => {
+  const curl = targetsOf('pwsh', {
+    command: 'curl.exe -sS -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" https://example.com/api -o out/deliverables/report.json',
+  })
+  assert.deepEqual(curl, ['out/deliverables/report.json'])
+
+  const text = targetsOf('pwsh', {
+    command: `node -e "const h = 'Accept: application/vnd.github+json'; const re = /\\s+$/; console.log('文档/记忆', h, re)"`,
+  })
+  assert.deepEqual(text, [])
+
+  const commit = targetsOf('pwsh', {
+    command: 'git commit -m "fix: avoid application/vnd.github+json and regex /\\s+$/ in docs/记忆"',
+  })
+  assert.deepEqual(commit, [])
+})
+
+test('shell 提取：真实写入仍被识别，包括引号路径与内联脚本里的路径', () => {
+  const quoted = classifyRisk({
+    toolName: 'pwsh',
+    args: { command: 'Set-Content -Path "outbox/batch.json" -Value "{}"' },
+    claim: ownClaim,
+    existing: [],
+    projectRoot: ROOT,
+    others: [otherClaim],
+  })
+  assert.equal(quoted.level, 'hard')
+  assert.equal(quoted.ruleId, RISK_RULE_IDS.claimOther)
+
+  const inline = classifyRisk({
+    toolName: 'pwsh',
+    args: { command: `node -e "require('fs').writeFileSync('outbox/batch.json','{}')"` },
+    claim: ownClaim,
+    existing: [],
+    projectRoot: ROOT,
+    others: [otherClaim],
+  })
+  assert.equal(inline.level, 'hard')
+  assert.equal(inline.ruleId, RISK_RULE_IDS.claimOther)
+})
+
+test('shell 提取：只读 node -e 的 require、正则和 split 参数不算写目标', () => {
+  const script = String.raw`node -e "const fs=require('fs'); const src=fs.readFileSync('lib/build-info.js','utf8'); console.log(src.split('\n').filter(x=>/HOST_BUILD|CLIENT_BUILD/.test(x)).join('\n')); console.log('application/vnd.github+json', '文档/记忆')"; git diff --stat HEAD`
+  assert.deepEqual(targetsOf('pwsh', { command: script }), [])
+})
+
+test('shell 提取：node -e 混有读写时只取写入调用里的目标', () => {
+  const script = `node -e "const fs=require('fs'); fs.readFileSync('outside/read.json','utf8'); fs.writeFileSync('outbox/batch.json','{}')"`
+  assert.deepEqual(targetsOf('pwsh', { command: script }), ['outbox/batch.json'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

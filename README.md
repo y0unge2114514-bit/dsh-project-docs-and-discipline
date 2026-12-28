@@ -14,6 +14,7 @@
 - **写操作不互相覆盖**：文档 compare-and-set，留言板 append-only，共享资源走带修订号与强制留痕的 kb。
 - **认领与跨会话协作**：动手前登记「谁 / 做什么 / 只动哪里」，带过期租约；支持会话身份、进度同步与接手摘要。
 - **代码级门禁**：读文档、写范围、证据、断路器、长命令、重复读、行为门禁、项目自定义卡片；每条拦截带规则 ID 与单步恢复动作，误拦可按提示解锁。
+- **人类确认码门禁（默认开）**：首次非只读调用先锁定项目归属；之后每个非只读工具都必须由真实用户在下一条聊天消息里回复一次性随机码，agent 的文字、参数、工具回显和选项点击都不算确认。
 - **分层记忆**：`remember` 写 L1 事实账本，`recall` 主动召回，系统提示尾部自动注入 L3 状态卡，并记录宿主压缩事件。
 - **可恢复与兼容**：宿主服务缺失只降级对应能力；`storeDir` 有稳定指针，profile 配置丢失时仍能找回原库；重启或改 profile 前有机械提醒。
 - **面板**：文档树 / 列表 / 卡片 / 按天视图，项目列表支持文件夹树 / 列表 / 最近，支持搜索与只读预览。
@@ -203,6 +204,19 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 `behaviourGuards: false` 一次关掉行为门禁总开关；单项也有开关。断路器按 Agent × 规则 × 目标分桶，写 `trace_report` 只清该桶，别的文件 / 规则失败互不牵连。
 
+#### 人类确认码门禁（`humanGate`，默认开，不建议在生产关闭）
+
+旧确认机制信任助手写的「用户已同意」、插件通知或过期的确认记录，agent 可以自写 `SCOPE.md`、改绑定的项目，甚至用 `pwsh` / `run_code` 绕过写文件门禁。`humanGate` 把这些入口改成**由宿主盖章的人类消息**才能推进：
+
+1. **只认真实用户消息。** 宿主把真人输入记录为 `role: "user"` 且 `source.kind === "user"` 并带宿主签发的 `rpcId`。插件自身注入的通知、`ask_user_question` 选项回传、助手文本与工具参数即使写着「用户已同意」也一律不算。
+2. **首次非只读调用即绑定归属。** 先发一个选项码（已有项目候选、新建项目、不建文档），由用户在下一条聊天消息里整行回复 `确认绑定 <6位码>` 或 `确认不建文档 <6位码>`。绑定记录带当前 Host 实例的 `gateId` 和 `userConfirmed: true`；旧版本写入的、agent 自己写的、以及 DSH 重启前的绑定全部作废。之后只允许写这个项目；改绑或先选了「不建文档」仍要写，只会被拒绝。
+3. **每次顶层非只读工具单独确认。** 插件根据**工具名 + 完整参数的规范化 JSON** 算指纹（`run_code` 只忽略展示用的 `description`，`code` 等执行参数全部参与指纹），签发仅对该次调用有效的 6 位码，并把完整参数（不截断）展示给用户。用户回复 `确认操作 <6位码>` 后，只放行参数指纹完全相同的那一次执行；同一码不能复用，换参数立即作废旧码。确认前 agent 只能调用只读白名单工具（`read` / `grep` / `glob` 等）或向用户说明情况。
+   - **程序化工具入口的嵌套调用：** 用户批准外层 `run_code`（程序化工具调用）后，该次执行令牌只对**同一 agent** 的嵌套工具调用继承，且在外层 `tools/result` 返回时立即吊销；否则 PTC 程序内每一步都要重新向用户索码，真实运行会死锁。新建项目、改绑、跨项目目标校验与未知工具仍先于继承判定，不会因为外层获准而被穿透。
+4. **确认码只存在内存。** 挑战码有效期 10 分钟，已批准指纹与继承令牌需在 2 分钟内有效；`status.human_gate` 报告开关、是否安装成功与当前待确认数量（不泄露码）。插件或 DSH 重启后重新走绑定与逐次确认。
+5. **默认拒绝未知工具。** 只有显式列举的只读工具与 `project_docs` / `kb` 的只读 action 免确认；其余（包括 `pwsh`、`run_code`、`write`、`edit`、`ask_user_question`）都要人类确认码（`run_code` 内嵌子调用按上条继承外层已批准令牌），因此不能用一个通用代码工具绕过文件写门禁。`humanGate: false` 仅保留给隔离单测和回退；`describeFeatures` / `status` 会如实显示开关。
+
+**保证边界（必须知道）**：这是对「按提示调用工具的 agent」的约束，不是操作系统级安全沙箱。宿主若未提供 `tools.guard` 或注册抛错，插件会把 `human_gate.installed` 标为 `false` 并在 `status.host_compat` 留诊断，但无法阻止其他宿主工具；有宿主写权限的恶意代码仍可修改插件/配置。需要对抗这类攻击时，应由 DSH 宿主与操作系统访问控制隔离。尚未完成真实 Host 重启验收时，也只能宣称 Node 层契约测试通过。
+
 ### 分层记忆
 
 - **L1 事实账本**：`remember` 追加到 `projects/<id>/memory/facts.jsonl`，`memory_kind` 支持 `rule / constraint / preference / decision / fact / blocker / todo / artifact / state`；`rule` 优先级最高；`supersedes` 指向旧事实，旧事实保留可追溯但不再 active。
@@ -223,6 +237,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ### 安全模型与信任边界
 
 - **是流程纪律，不是安全沙箱。** 插件运行在 DSH Host 进程内，继承 DSH 的文件、网络和命令权限；它不能阻断拥有同等工具权限的恶意 Agent 修改状态文件、配置或卸载插件。门禁用于减少误操作、把协作约定落到可恢复的流程里，不用于对抗不受信任的代码或提示词。只安装你信任来源的版本，并由宿主访问控制限制谁能使用工具。
+- **人类确认码不是权限隔离。** `humanGate` 依赖宿主 `agent/pre-step` 真实传递 `source.kind === "user"` 与 `rpcId`，并依赖 `tools.guard` 在每次工具执行前同步运行。宿主接口缺失或被绕过时，`status.human_gate.installed` 为 `false`（或无法运行）；没有宿主协助的第三方代码仍可改写磁盘。它能拦住正常工具调用链里的自签与「口头同意」，不承诺拦住任意原生代码执行。
 - **凭据与数据在本地是明文。** 凭证区、`remember` 事实、证据与日志以 Markdown / JSON 落盘在 `storeDir`，不加密。不要把真实令牌或私密资料写进项目文档、提交记录或可分享的证据；令牌放在 DSH 的 secrets 目录或系统钥匙串。`environment_facts` 只列文件名、字节数与类型，不读取令牌正文。
 - **隐私扫描是启发式体检。** `npm run privacy` 只对文本做正则匹配，可能漏报与误报，不替代人工审查或专业的 secret scanning；不要把扫描通过当作没有敏感信息。
 - **网络面依赖宿主鉴权。** 面板与 API 路由声明 `auth: "required"`，由 DSH `>= 0.2.3` 的 `webserver/authorize` 校验；插件不自行实现登录。不要把路由直接暴露到不受信任的网络。
@@ -234,6 +249,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `storeDir` | 空（回退 `<DSH_HOME>/project-docs`） | 文档库根目录；显式配置会写入稳定指针，配置丢失且默认库为空时回退到指针库 |
+| `humanGate` | `true` | 人类确认码门禁：首次非只读调用先绑定归属，之后每个非只读工具都要真实用户整行回复一次性码；`false` 仅用于隔离测试或回退 |
 | `disciplinePrompt` | `true` | 是否注入纪律段落 |
 | `disciplineGuard` | `true` | 新 Agent 首次工具调用拦截一次 |
 | `disciplineGuardMode` | `early` | `write` 则只拦首次 `write`/`edit` |
@@ -301,14 +317,14 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ```bash
 npm run lint       # ESLint 静态检查（当前 0 error）
 npm run privacy    # 隐私扫描（凭据 / 绝对路径 / 令牌等），退出码非 0 即命中
-npm test           # 65 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
+npm test           # 66 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.27-hotfix.1` 继续沿用该 CalVer 政策。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.28-hotfix.1`（修复重新交付，构建 `20261228-2`）继续沿用该 CalVer 政策；被撤回的 `26.12.28` 已作为同日历史基线归档，其缺陷与修复见 [docs/RELEASE-26.12.28-hotfix.1.md](docs/RELEASE-26.12.28-hotfix.1.md)。
 
 ## 常见坑
 
@@ -352,7 +368,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   behaviour-guards.js  行为门禁
   ...                  其余策略与门禁模块
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release）
-test/                  65 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  66 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

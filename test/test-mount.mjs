@@ -140,12 +140,12 @@ await test('模块可被 import，加载期不抛异常', async () => {
 
 await test('apply(fakeCtx) 不抛异常', async () => {
   const { ctx } = fakeCtx()
-  assert.doesNotThrow(() => plugin.apply(ctx, {}))
+  assert.doesNotThrow(() => plugin.apply(ctx, { humanGate: false,}))
 })
 
 await test('三个工具都注册了', async () => {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   for (const tool of ['project_docs', 'project_docs_write', 'kb']) {
     assert.ok(registered.has(tool), `${tool} 未注册；已注册：${[...registered.keys()].join(', ')}`)
   }
@@ -153,7 +153,7 @@ await test('三个工具都注册了', async () => {
 
 await test('每个工具的 schema 是可用的 object', async () => {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   for (const [name, tool] of registered) {
     assert.equal(typeof tool.description, 'string', `${name} 缺 description`)
     assert.ok(tool.description.length > 20, `${name} 的 description 太短`)
@@ -165,7 +165,7 @@ await test('每个工具的 schema 是可用的 object', async () => {
 
 await test('纪律提示已注入系统提示', async () => {
   const { ctx, sections } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.ok(
     sections.some((section) => section.name === 'project-docs-discipline'),
     `未注入纪律段；实际：${sections.map((s) => s.name).join(', ')}`,
@@ -174,7 +174,7 @@ await test('纪律提示已注入系统提示', async () => {
 
 await test('HTTP 路由已注册', async () => {
   const { ctx, routes } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.ok(routes.length >= 1, '没有注册任何路由')
   assert.ok(routes.some((route) => route.path === '/project-docs'), '缺 /project-docs 路由')
 })
@@ -185,7 +185,7 @@ await test('注册的 guard 都能被调用而不抛异常', async () => {
   // This is the exact failure that shipped: a guard referencing an undefined
   // symbol only throws when *invoked*, which is every tool call in real use.
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-x' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.ok(guards.length > 0, '没有注册任何 guard')
 
   const fakeExecution = {
@@ -209,7 +209,7 @@ await test('注册的 guard 都能被调用而不抛异常', async () => {
 
 await test('guard 对写工具也不抛异常', async () => {
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-y' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const writeExecution = {
     name: 'write',
     callId: 'call-2',
@@ -237,7 +237,7 @@ function longCommandVerdict(guards, execution) {
 
 await test('长命令门禁：前台 npm install 被打回并给出后台改法', async () => {
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const messages = longCommandVerdict(guards, {
     name: 'pwsh',
     callId: 'call-long',
@@ -257,7 +257,7 @@ await test('长命令门禁：带 run_in_background 或 30 秒超时后放行', 
   ]
   for (const args of cases) {
     const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-ok' } })
-    plugin.apply(ctx, {})
+    plugin.apply(ctx, { humanGate: false,})
     const messages = longCommandVerdict(guards, {
       name: 'pwsh',
       callId: 'call-long-ok',
@@ -270,7 +270,7 @@ await test('长命令门禁：带 run_in_background 或 30 秒超时后放行', 
 
 await test('长命令门禁：longCommandGuard: false 时完全关闭', async () => {
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-off' } })
-  plugin.apply(ctx, { longCommandGuard: false })
+  plugin.apply(ctx, { humanGate: false, longCommandGuard: false })
   const messages = longCommandVerdict(guards, {
     name: 'pwsh',
     callId: 'call-long-off',
@@ -299,7 +299,7 @@ function compilerVerdict(guards, execution) {
 
 await test('编译器优先：命令报过语法错后，下一次 read 被打回并给出检查命令', async () => {
   const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   assert.ok(observers.length > 0, '没有订阅 tools/result')
 
@@ -327,7 +327,7 @@ await test('编译器优先：命令报过语法错后，下一次 read 被打�
 
 await test('编译器优先：跑过检查命令就解除，之后的 read 放行', async () => {
   const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax-ok' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   for (const observer of observers) {
     await observer.fn(
@@ -350,7 +350,7 @@ await test('编译器优先：跑过检查命令就解除，之后的 read 放�
 
 await test('编译器优先：compilerFirstGuard: false 时完全关闭', async () => {
   const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-syntax-off' } })
-  plugin.apply(ctx, { compilerFirstGuard: false })
+  plugin.apply(ctx, { humanGate: false, compilerFirstGuard: false })
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   for (const observer of observers) {
     await observer.fn(
@@ -369,7 +369,7 @@ await test('编译器优先：compilerFirstGuard: false 时完全关闭', async 
 
 await test('重复读取：同一文件内容没变时第二次 read 被打回，写操作后放行', async () => {
   const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-repeat' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   const REPORT_FILE = 'D:' + SEP + 'work' + SEP + 'b.mjs'
   const readResult = { content: [{ type: 'text', text: 'export const x = 1' }], isError: false }
@@ -410,7 +410,7 @@ await test('重复读取：同一文件内容没变时第二次 read 被打回�
 
 await test('重复读取：repeatReadGuard: false 时完全关闭', async () => {
   const { ctx, guards, handlers } = fakeCtx({ initiator: { id: 'agent-repeat-off' } })
-  plugin.apply(ctx, { repeatReadGuard: false })
+  plugin.apply(ctx, { humanGate: false, repeatReadGuard: false })
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   const file = 'D:' + SEP + 'work' + SEP + 'c.md'
   for (const observer of observers) {
@@ -426,7 +426,7 @@ await test('重复读取：repeatReadGuard: false 时完全关闭', async () => 
 
 await test('工具台账：tools/result 累加后 status 与 tool_stats 能看到数字', async () => {
   const { ctx, handlers, registered } = fakeCtx({ initiator: { id: 'agent-metrics' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const observers = handlers.filter((entry) => entry.name === 'tools/result')
   for (const observer of observers) {
     await observer.fn({ name: 'read', agent: { id: 'agent-metrics' }, arguments: { file_path: 'D:' + SEP + 'work' + SEP + 'd.txt' } }, {
@@ -449,7 +449,7 @@ await test('guard denials do not trip the breaker; actual failures still do', as
   try {
     const agent = { id: 'agent-refusal', steer() {} }
     const { ctx, guards, handlers } = fakeCtx({ initiator: agent })
-    plugin.apply(ctx, { storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
+    plugin.apply(ctx, { humanGate: false, storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
     const observers = handlers.filter(({ name }) => name === 'tools/result')
     const args = { file_path: 'lib/fixture.js', content: 'export {}' }
     const dispatch = async (execution, text) => {
@@ -488,7 +488,7 @@ await test('guard 内部抛错时放行本次调用（fail-open）', async () =>
   // to diagnose it. A gate may veto a call or say nothing; it may never escalate
   // a bug in itself into a session that cannot act at all.
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-z' } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.ok(guards.length > 0, '没有注册任何 guard')
 
   // Make every guard explode by removing the agent's session and any object the
@@ -527,6 +527,7 @@ await test('所有门禁关闭时也能挂载', async () => {
     workflowPrompt: false,
     planGate: false,
     skillGate: false,
+    humanGate: false,
   }
   assert.doesNotThrow(() => plugin.apply(ctx, allOff))
   assert.ok(registered.has('project_docs'), '关掉门禁后工具仍应注册')
@@ -534,7 +535,7 @@ await test('所有门禁关闭时也能挂载', async () => {
 
 await test('storeDir 配置被接受', async () => {
   const { ctx } = fakeCtx()
-  assert.doesNotThrow(() => plugin.apply(ctx, { storeDir: 'D:\\work\\docs' }))
+  assert.doesNotThrow(() => plugin.apply(ctx, { humanGate: false, storeDir: 'D:\\work\\docs' }))
 })
 
 /* ------------------------------------------- 4b. version / update surface */
@@ -543,7 +544,7 @@ await test('版本接口与更新接口都已挂在同一个 prefix 路由上', 
   // 路由是按前缀注册的（`{ kind: 'prefix', path: '/project-docs' }`），
   // 不是逐条路径注册 —— 所以只能断言 prefix 存在，接口由真实请求验证。
   const { ctx, routes } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const prefix = routes.find((route) => route.path === '/project-docs')
   assert.ok(prefix, `未注册 /project-docs 路由；已注册：${routes.map((r) => r.path).join(', ')}`)
   assert.equal(typeof prefix.handler, 'function', '/project-docs 路由缺少 handler')
@@ -552,7 +553,7 @@ await test('版本接口与更新接口都已挂在同一个 prefix 路由上', 
 await test('更新接口在没有 confirm 时拒绝执行', async () => {
   // 拉取新版会动插件自己的源码，必须由用户显式确认，不能由页面加载或误点触发。
   const { ctx, routes } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const prefix = routes.find((route) => route.path === '/project-docs')
   const calls = []
   const request = {
@@ -591,7 +592,7 @@ await test('客户端会上报自己的构建号，宿主能把它记下来', as
   const dir = await mkdtemp(join(tmpdir(), 'pd-beacon-'))
   try {
     const { ctx, routes } = fakeCtx()
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const prefix = routes.find((route) => route.path === '/project-docs')
     const calls = []
     const request = {
@@ -626,7 +627,7 @@ await test('项目确认：绑定结果写进 bindings.json，且能记下「不
   const dir = await mkdtemp(join(tmpdir(), 'pd-bind-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-bind' }, sessions: { 'agent-bind': { header: { cwd: 'D:\\work' } } } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     assert.ok(writeTool !== undefined, '没有注册 project_docs_write')
     const result = await writeTool.execute({ action: 'bind_project', project: 'none' })
@@ -646,7 +647,7 @@ await test('项目确认：绑定一个不存在的项目会被拒绝', async ()
   const dir = await mkdtemp(join(tmpdir(), 'pd-bind2-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-bind' } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     await assert.rejects(
       () => writeTool.execute({ action: 'bind_project', project: 'no-such-project' }),
@@ -660,7 +661,7 @@ await test('项目确认：绑定一个不存在的项目会被拒绝', async ()
 
 await test('项目确认：写工具声明了 bind_project 动作', async () => {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const writeTool = registered.get('project_docs_write')
   const schema = JSON.stringify(writeTool.parameters)
   assert.match(schema, /bind_project/, 'parameters 里没有 bind_project，模型不会知道有这个动作')
@@ -668,7 +669,7 @@ await test('项目确认：写工具声明了 bind_project 动作', async () => 
 
 await test('Host 构建号：读工具能自报运行中进程加载的 build 与功能开关', async () => {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const readTool = registered.get('project_docs')
   const schema = JSON.stringify(readTool.parameters)
   assert.match(schema, /"status"/, 'parameters 里没有 status 动作，没法自查 Host 是否重启过')
@@ -693,7 +694,7 @@ await test('系统提示带出子 agent 用量与复用提示', async () => {
   const cwd = 'D:\\work'
   const subs = [0, 1, 2].map((index) => ({ id: `child-${index}`, session: { header: { origin: 'subagent', cwd } } }))
   const { ctx, handlers } = fakeCtx({ agentsList: subs, sessions: { 'agent-main': { header: { cwd } } } })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
 
   const agentHandlers = []
   const agent = {
@@ -739,7 +740,7 @@ await test('模型指纹进系统提示，换模型时给换轨提示并写台�
     const originalGet = ctx.get
     ctx.get = (name) =>
       name === 'agentDefaultModel' ? { currentSelection: () => selection } : originalGet(name)
-    plugin.apply(ctx, { storeDir })
+    plugin.apply(ctx, { humanGate: false, storeDir })
 
     const agentHandlers = []
     const agent = {
@@ -868,7 +869,7 @@ await test('项目栏按文件夹分组，并给出文件夹/列表/最近三种
 
 await test('effect 都返回了可清理的函数或 undefined', async () => {
   const { ctx, effects } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.ok(effects.length > 0, '没有注册任何 effect')
   assert.ok(effects.every((label) => typeof label === 'string'), '有 effect 缺 label')
 })
@@ -883,7 +884,7 @@ await test('新建项目：root 撞上已有项目会被拒绝，成功时自动
   const dir = await mkdtemp(join(tmpdir(), 'pd-root-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-root' }, sessions: { 'agent-root': { header: { cwd: 'D:\\work' } } } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     const workDir = 'D:' + SEP + 'work'
     const oldRoot = workDir + SEP + 'old'
@@ -910,7 +911,7 @@ await test('写入目标：绑定了 A 却写 B 会被门禁拦下', async () =>
   const dir = await mkdtemp(join(tmpdir(), 'pd-target-'))
   try {
     const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'agent-target' }, sessions: { 'agent-target': { header: { cwd: 'D:\\work' } } } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     await writeTool.execute({ action: 'create_project', id: 'bound-a', title: 'A', root: 'D:\\work\\a' })
     await writeTool.execute({ action: 'create_project', id: 'other-b', title: 'B', root: 'D:\\work\\b' })
@@ -937,7 +938,7 @@ await test('全新机器：无项目、无绑定也能建项目，建完自动�
   const dir = await mkdtemp(join(tmpdir(), 'pd-fresh-'))
   try {
     const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'agent-fresh' }, sessions: { 'agent-fresh': { header: { cwd: 'D:\\elsewhere' } } } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const gateOf = (args) =>
       guards
         .map((guard) => guard({ agent: { id: 'agent-fresh' }, name: 'project_docs_write', arguments: args }))
@@ -966,7 +967,7 @@ await test('register_tool 少字段时，错误里带真实字段名', async () 
   const { join } = await import('node:path')
   const storeDir = await mkdtemp(join(tmpdir(), 'pd-fields-'))
   const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-fields' }, sessions: { 'agent-fields': { header: { cwd: 'D:\\elsewhere' } } } })
-  plugin.apply(ctx, { storeDir })
+  plugin.apply(ctx, { humanGate: false, storeDir })
   const tool = registered.get('project_docs_write')
   await assert.rejects(
     () => tool.execute({ action: 'register_tool', project: 'p', name: 'x', description: 'y' }),
@@ -988,7 +989,7 @@ await test('retro_report 入口存在：缺段会点名，合格会解锁', asyn
   const { join } = await import('node:path')
   const storeDir = await mkdtemp(join(tmpdir(), 'pd-retro-'))
   const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-retro' }, sessions: { 'agent-retro': { header: { cwd: 'D:\\elsewhere' } } } })
-  plugin.apply(ctx, { storeDir })
+  plugin.apply(ctx, { humanGate: false, storeDir })
   const tool = registered.get('project_docs_write')
   const blocked = await tool.execute({ action: 'retro_report', attempts: '改了 lib/main.js 的发布分支并重启两次' })
   assert.equal(blocked.rule, 'retro', '缺段时要给 rule: retro，不能抛未知 action')
@@ -1014,7 +1015,7 @@ await test('后台任务结束后，回执进系统提示且只报一次', async
   try {
     const cwd = 'D:\\work'
     const { ctx, routes, handlers } = fakeCtx({ sessions: { 'agent-job': { header: { cwd } } } })
-    plugin.apply(ctx, {
+    plugin.apply(ctx, { humanGate: false,
       storeDir,
       // 绝不能让测试真跑 git：15 s 超时会把整套测试挂死。
       updateRunner: async () => ({ ok: true, restart_required: true }),
@@ -1118,7 +1119,7 @@ await test('按交付类型验收：deck 缺渲染证据被拒，并点名「渲
   const dir = await mkdtemp(join(tmpdir(), 'pd-typed-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-typed' } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     const evidence = 'dist/deck.pdf 2.4 MB\n-rw-r--r-- 1 u u 2400000 deck.pdf\n同尺寸对照：1280×720 与 1280×720 一致'
     await assert.rejects(
@@ -1138,7 +1139,7 @@ await test('按交付类型验收：deck 给齐渲染 + 同尺寸对照才通过
   const dir = await mkdtemp(join(tmpdir(), 'pd-typed2-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-typed' } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     const evidence = [
       'dist/deck.pdf 2.4 MB',
@@ -1175,7 +1176,7 @@ await test('trace_report 无 trigger_id 被拒（需与断路器桶一致）', a
   const dir = await mkdtemp(join(tmpdir(), 'pd-trace-'))
   try {
     const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-trace' } })
-    plugin.apply(ctx, { storeDir: dir })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
     const writeTool = registered.get('project_docs_write')
     const evidence = 'lib/app.js:42 → 读取了旧配置 → 导致缓存按 40G 计算。'
     await assert.rejects(
