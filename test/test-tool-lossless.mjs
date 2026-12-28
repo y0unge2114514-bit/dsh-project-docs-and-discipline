@@ -109,7 +109,6 @@ await test('project_docs / project_docs_write 全部动作返回值无损 JSON',
       ['bundle_check', write, { action: 'bundle_check', project: 'demo', target: 'demo bundle', source_tree: ['assets/a.txt', 'config/app.json'], archive_tree: ['assets/a.txt', 'config/app.json'], required_categories: ['assets', 'config'] }],
       ['retro_report', write, { action: 'retro_report', project: 'demo', hypothesis: '返回对象含 undefined', attempts: '执行 project_docs 并断言 JSON 往返', next_approach: '在隔离测试中扫描全部动作返回值' }],
       ['release_claim', write, { action: 'release_claim', project: 'demo', agent: 'tester' }],
-      ['remove_gate_card', write, { action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' }],
       ['status', read, { action: 'status' }],
       ['tool_stats', read, { action: 'tool_stats' }],
       ['recall', read, { action: 'recall', project: 'demo', query: '分层记忆' }],
@@ -131,6 +130,15 @@ await test('project_docs / project_docs_write 全部动作返回值无损 JSON',
       seen.push(label)
     }
     assert.equal(seen.length, calls.length)
+
+    // remove_gate_card is intentionally refused for agents: gate cards may only
+    // be deleted by a human from the panel. It is a negative path, not a
+    // successful action, so keep it out of the lossless success scan but still
+    // prove that the refusal is the intended policy (not an unexpected crash).
+    await assert.rejects(
+      () => write.execute({ action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' }),
+      /agent 不能删除门禁卡片/,
+    )
 
     // trace_report is the only action that needs a tripped breaker; exercise it
     // as a final negative path so an unexpected success still gets checked.

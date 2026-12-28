@@ -16,6 +16,7 @@ import {
   readGateCardsSync,
   removeGateCard,
   saveGateCard,
+  saveGateCardDraft,
 } from '../lib/gate-cards.js'
 
 let passed = 0
@@ -73,7 +74,10 @@ await test('disabled 卡片不参与评估；evaluateGateCards 汇总命中', ()
   assert.equal(result.checked, 1)
   assert.equal(result.blocked.length, 1)
   assert.equal(result.blocked[0].cardId, 'on')
-  assert.match(gateCardBlockMessage(result.blocked), /remove_gate_card/)
+  const message = gateCardBlockMessage(result.blocked)
+  assert.match(message, /项目文档面板/)
+  assert.match(message, /人类/)
+  assert.doesNotMatch(message, /remove_gate_card/)
 })
 
 await test('version-naming 卡片走命名校验，失败时带逐项原因', () => {
@@ -125,6 +129,32 @@ await test('保存、读取、同步读取、更新与删除卡片', async () =>
   assert.equal(readGateCardsSync(storeDir, 'demo').length, 0)
   assert.equal((await removeGateCard(storeDir, 'demo', 'no-tag')).removed, false)
   assert.equal(gatesFile(storeDir, 'demo').endsWith(path.join('demo', 'memory', 'gates.json')), true)
+})
+
+await test('agent 只能新建停用草案，不能覆盖、启用或删除人类卡片', async () => {
+  const storeDir = await tempStore()
+  const draft = await saveGateCardDraft(storeDir, 'demo', {
+    gate_id: 'agent-draft',
+    gate_title: 'agent 草案',
+    gate_check: 'tool-regex',
+    gate_pattern: '^write$',
+    gate_enabled: true,
+  })
+  assert.equal(draft.draft, true)
+  assert.equal(draft.card.enabled, false)
+  assert.equal(evaluateGateCards(readGateCardsSync(storeDir, 'demo'), gateContextFromTool('write', {})).blocked.length, 0)
+
+  const human = await saveGateCard(storeDir, 'demo', {
+    id: 'human-on',
+    title: '人类启用',
+    check: 'tool-regex',
+    pattern: '^write$',
+    enabled: true,
+  })
+  assert.equal(human.card.enabled, true)
+  assert.equal(evaluateGateCards(readGateCardsSync(storeDir, 'demo'), gateContextFromTool('write', {})).blocked.length, 1)
+  await assert.rejects(() => saveGateCardDraft(storeDir, 'demo', { id: 'human-on', check: 'tool-regex', pattern: 'x' }), /已存在/)
+  assert.equal(readGateCardsSync(storeDir, 'demo').find((card) => card.id === 'human-on').enabled, true)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

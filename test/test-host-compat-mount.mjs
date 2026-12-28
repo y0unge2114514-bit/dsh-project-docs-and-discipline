@@ -332,12 +332,12 @@ await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 st
   }
 })
 
-await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多拦两次', async () => {
+await test('门禁卡片只能由人类启用或删除：agent 新建的只是停用草案', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'pd-mount-gates-'))
   try {
     const storeDir = path.join(root, 'store')
     await store.createProject(storeDir, { id: 'demo', title: 'Demo', seed: false })
-    const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'a1' } })
+    const { ctx, registered, guards, routes } = fakeCtx({ initiator: { id: 'a1' } })
     plugin.apply(ctx, { humanGate: false, storeDir })
     await registered.get('project_docs_write').execute({ action: 'bind_project', project: 'demo' })
     const saved = await registered.get('project_docs_write').execute({
@@ -348,37 +348,121 @@ await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多�
       gate_check: 'command-regex',
       gate_pattern: 'git\\s+tag',
       gate_message: '发布由脚本统一打 tag',
+      gate_enabled: true,
     })
     assertLossless(saved, 'save_gate_card')
     assert.equal(saved.action, 'save_gate_card')
     assert.equal(saved.card.id, 'no-tag')
+    assert.equal(saved.card.enabled, false, 'agent 新建的卡片必须是停用草案')
+    assert.equal(saved.draft, true)
     const listed = await registered.get('project_docs').execute({ action: 'list_gate_cards', project: 'demo' })
     assertLossless(listed, 'list_gate_cards')
     assert.equal(listed.cards.length, 1)
+    assert.equal(listed.cards[0].enabled, false)
     const execution = { name: 'pwsh', arguments: { command: 'git tag --list' }, agent: { id: 'a1' } }
-    let hit
-    let gateGuard
-    for (const guard of guards) {
-      let decision
+    let gateGuard = null
+    const avoidExecution = (guard) => {
       try {
-        decision = guard(execution)
+        return guard(execution)
       } catch {
-        decision = undefined
+        return undefined
       }
+    }
+    const gateCardReplies = []
+    for (const guard of guards) {
+      const decision = avoidExecution(guard)
+      if (typeof decision === 'string' && decision.includes('门禁卡片')) gateCardReplies.push(decision)
+    }
+    assert.equal(gateCardReplies.length, 0, '停用草案不应拦任何调用')
+
+    const prefix = routes.find((route) => route.path === '/project-docs')
+    assert.ok(prefix)
+    async function humanCall(method, endpoint, body) {
+      let text = ''
+      const request = {
+        method,
+        url: `/project-docs/api/${endpoint}${method === 'GET' ? `?id=${encodeURIComponent(body?.id ?? '')}` : ''}`,
+        headers: { 'sec-fetch-site': 'same-origin', 'x-project-docs': '1' },
+        ...(method === 'GET'
+          ? {}
+          : {
+              async *[Symbol.asyncIterator]() {
+                yield Buffer.from(JSON.stringify(body))
+              },
+            }),
+      }
+      const response = {
+        statusCode: 0,
+        setHeader() {},
+        end(value) {
+          text = String(value ?? '')
+        },
+      }
+      await prefix.handler(request, response)
+      assert.equal(response.statusCode, 200, `${endpoint} 应返回 200，实际 ${response.statusCode}: ${text}`)
+      return JSON.parse(text)
+    }
+
+    const agentEdit = registered.get('project_docs_write').execute({
+      action: 'save_gate_card',
+      project: 'demo',
+      gate_id: 'no-tag',
+      gate_check: 'command-regex',
+      gate_pattern: 'nothing',
+    })
+    await assert.rejects(() => agentEdit, /已存在/)
+    gateCardReplies.length = 0
+    for (const guard of guards) {
+      const decision = avoidExecution(guard)
+      if (typeof decision === 'string' && decision.includes('门禁卡片')) gateCardReplies.push(decision)
+    }
+    assert.equal(gateCardReplies.length, 0, 'agent 不能改掉人类卡片使其失效')
+
+    const humanSaved = await humanCall('POST', 'gate-card', {
+      project: 'demo',
+      gate_id: 'no-tag',
+      gate_title: '人类启用',
+      gate_check: 'command-regex',
+      gate_pattern: 'git\\s+tag',
+      gate_enabled: true,
+    })
+    assert.equal(humanSaved.card.enabled, true)
+    let hit
+    for (const guard of guards) {
+      const decision = avoidExecution(guard)
       if (typeof decision === 'string' && decision.includes('门禁卡片')) {
-        hit = decision
         gateGuard = guard
+        hit = decision
         break
       }
     }
-    assert.ok(hit, '应有一条 gate cards guard 命中')
+    assert.ok(gateGuard, '应注册 gate cards guard')
+    assert.ok(hit, '人类启用后应命中')
     assert.match(hit, /no-tag/)
+    assert.match(hit, /项目文档面板/)
     const second = gateGuard(execution)
     assert.equal(typeof second, 'string')
     assert.equal(gateGuard(execution), undefined, '同一张卡第三次应放行，避免永久锁死')
-    const removed = await registered.get('project_docs_write').execute({ action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' })
-    assertLossless(removed, 'remove_gate_card')
+
+    await assert.rejects(
+      () => registered.get('project_docs_write').execute({ action: 'remove_gate_card', project: 'demo', gate_id: 'no-tag' }),
+      /不能删除/,
+    )
+    assert.equal((await humanCall('GET', 'gate-cards', { id: 'demo' })).cards.length, 1)
+
+    const disabled = await humanCall('POST', 'gate-card', {
+      project: 'demo',
+      gate_id: 'no-tag',
+      gate_title: '人类停用',
+      gate_check: 'command-regex',
+      gate_pattern: 'git\\s+tag',
+      gate_enabled: false,
+    })
+    assert.equal(disabled.card.enabled, false)
+    assert.equal((await humanCall('GET', 'gate-cards', { id: 'demo' })).cards[0].enabled, false)
+    const removed = await humanCall('POST', 'gate-card-remove', { project: 'demo', gate_id: 'no-tag' })
     assert.equal(removed.removed, true)
+    assert.equal((await humanCall('GET', 'gate-cards', { id: 'demo' })).cards.length, 0)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

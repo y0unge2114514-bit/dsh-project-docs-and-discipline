@@ -479,6 +479,15 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 5. 程序化工具（PTC）外层执行获人类批准后，只对同一 agent 的嵌套工具调用继承该执行令牌，`tools/result` 返回即吊销；否则 PTC 内每调用一个工具就重新索码，真实运行会死锁。继承判定放在绑定、改绑、新建项目和跨项目目标校验之后；参数指纹对 `run_code` 只忽略展示用 `description`，不忽略执行参数。`test/test-human-gate.mjs` 覆盖真用户名、PTC 嵌套继承、外层结束吊销、跨项目/改绑/换参拒绝。
 6. 写路径风险识别按路径形态而非任意 `\` / `/` 片段：`curl` 的 MIME 类型、正则字面量、中文里的斜线不再算写目标；`node -e` 只提取写入类 API 的目标参数，读路径不算，但保留真实写入的 hard 风险与只读命令放行。
 
+### 0.35 门禁卡只能由人类启用或删除（26.12.29）
+
+1. 门禁是约束 agent 的规则，不能由被约束的一方自己写卡、改卡或删卡。`save_gate_card` 对 agent 只创建**停用草案**：即使传入 `gate_enabled: true` 也强制为 `false`，且不得覆盖已有卡片；`remove_gate_card` 恒拒。`list_gate_cards` 仍只读展示启用与停用草案。
+2. 新增、编辑、启用/停用和删除由人类经项目详情页的「门禁卡」子页面操作。面板路由 `/project-docs/api/gate-card`、`/project-docs/api/gate-card-remove` 要求 `x-project-docs: 1`，并拒绝 `Sec-Fetch-Site` 为跨站或 `Origin` 不匹配宿主 origin 的请求（缺省这两个浏览器头的非浏览器客户端不会被这条检查识别为机器人）；路由还依赖宿主 Web 鉴权。普通项目文档工具动作与 agent 文案不能代替人类决定，但这条路由校验不是 OS 身份认证。
+3. 运行时卡片命中时按卡片自身 message 拦截（同一张卡对同一 agent 最多 2 次），并注明这是人类规则、请人类去项目文档面板的「门禁卡」页面处理；agent 不得以改 `gates.json` 或门禁源码的方式绕过。这个约束与 `humanGate` 一样是流程边界，不是 OS 安全沙箱。
+4. 回归：`test/test-gate-cards.mjs` 7 项锁定 agent 草案与不可覆盖/删除；`test/test-host-compat-mount.mjs` 15 项用真实路由处理人类启用、列表与删除，并断言 agent 不能代替人类；`test/test-gate-cards-client.mjs` 7 项验证列表、启用、新建、版本命名编辑以及删除确认/取消的真实状态迁移。全量 `npm test` 67 个测试文件，`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1`。
+
+判据：「约束不能由被约束的 agent 自行改写；agent 可提议停用草案，只有人类能启用或删除。」
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -521,3 +530,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-26 | v5.0 | README 重构与 `26.12.26-hotfix.1`：动态 release 徽章、官方 powered-by 文末徽章、动作/配置/测试计数同步；隐私扫描器允许本仓库公开 slug、README 安装示例单行化；`test-store` 临时目录按 pid+时间戳隔离；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-2` | 用户要求尽快出可用版：旧版本徽章失效、README 与 65 个测试文件/15 个写动作不一致、并行测试竞争导致 smoke 误失败 |
 | 2026-12-26 | v5.1 | 新增 §0.33 质量门与对外表述（`26.12.26-hotfix.2`）：README/package 改为「流程可审计」「机械辅助」，补安全模型与跨平台范围；引入 ESLint 10（`npm run lint` 纳入 CI 与 prepublishOnly）；修计划门禁有效确认时 `noteGate` 的 `ReferenceError` 并补回归；版本 `26.12.26-hotfix.2`，构建 `20261226-3` | 用户反馈与审计：不应把启发式门禁说成可验证正确性；缺少公开 CI 与静态检查；确认复用路径存在未测试的运行时回归 |
 | 2026-12-28 | v5.2 | 新增 §0.34 人类确认码（`26.12.28`）：`lib/human-gate.js` 只认宿主标记的真实用户消息（`source.kind === "user"` + `rpcId`）；`humanGate` 默认开，非只读白名单之外首调先绑定项目、逐次按工具名和完整参数指纹签发 6 位一次性确认码；旧自写绑定和旧进程绑定失效；`status.human_gate` 报告是否安装；`describeFeatures`、README 安全边界与发布说明同步；`test/test-human-gate.mjs` 扩展为 15 项并覆盖 PTC 嵌套继承与外层结束吊销；`lib/risk-policy.js` 过滤 MIME、正则与中文斜线并只按 `node -e` 写入 API 提取目标，`test-risk-policy.mjs` 17 项；构建 `20261228-1` | 用户实测 agent 写「用户已同意」即可骗过计划门禁、用 `pwsh`/`run_code` 绕过文件门禁、可自认项目并改绑；要求「尽可能麻烦人类用户」以免浪费；首次发布因 PTC 嵌套调用死锁撤回，修复继承并复测 |
+| 2026-12-29 | v5.3 | 新增 §0.35 门禁卡人类掌控（`26.12.29`）：agent 的 `save_gate_card` 只写停用草案且不可覆盖，`remove_gate_card` 恒拒；人类在项目详情页「门禁卡」子页面新增、编辑、启停、删除；人类路由校验同源面板头，命中提示指向人类入口；新增 `test-gate-cards-client.mjs` 7 项、门禁卡与挂载测试更新，全量 67 个测试文件；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1` | 用户指出 agent 能自行写门禁卡等于绕过门禁；要求门禁卡只能由人类掌控 |

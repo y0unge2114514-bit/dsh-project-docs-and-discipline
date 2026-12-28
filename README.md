@@ -98,7 +98,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `status` | 当前 Host 构建号 / pid / 生效开关 / client 构建关系；`host_compat` 列出宿主能力降级诊断；`task_bus` 显示宿主后台任务是否可用与本地 / 宿主任务数量；`environment_facts` 给出凭据文件、git worktree、profile 备份事实；`store_source` / `store_dir` 标明当前读的库；`memory_compaction` 汇总压缩事件 |
 | `tool_stats` | 各工具调用次数 / 返回字节 / 重复次数——先度量再优化 |
 | `recall` | 按 `query` / `memory_kind` 召回 L1 事实，默认排除已 superseded 的旧事实 |
-| `list_gate_cards` | 列出项目的运行时门禁卡片 |
+| `list_gate_cards` | 列出项目的运行时门禁卡片（含启用、停用草案与来源） |
 | `list_projects` | 全部项目：文档数、活跃认领数 |
 | `list_docs` | 一个项目的全部文档（项目文档 → 合作文档 → 凭证区） |
 | `read_doc` | 读一份文档，返回 `base_hash`（覆盖写时必带）；同时报告该项目活跃认领 |
@@ -121,7 +121,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `claim_work` | 登记或续约认领 | `claim_id` + `progress` + `next_step` 更新进度并续租 |
 | `release_claim` | 释放认领 | 收工必做 |
 | `remember` | 向 L1 事实账本追加一条事实 | 支持 `memory_kind`、`supersedes`、`source_refs`；相同 active 事实不重复 |
-| `save_gate_card` / `remove_gate_card` | 保存 / 删除项目门禁卡片 | 卡片支持命令 / 工具 / 路径 / 文本正则与版本命名校验 |
+| `save_gate_card` / `remove_gate_card` | 保存**停用草案** / 删除（恒拒） | agent 不能启用、覆盖或删除已有门禁卡；只能请人类在项目面板的「门禁卡」页面检查并启用、修改或删除。卡片支持命令 / 工具 / 路径 / 文本正则与版本命名校验 |
 | `verify_deliverable` | 登记交付证据 | 必填维度按 `deliverable_type` 决定；可带机器取证 `checks`、交接事实 `changed_paths / commands / exit_code / artifact_hashes` |
 | `trace_report` | 提交消费端真因分析 | 必须带报错里的 `trigger_id`；用于解除对应断路器桶 |
 | `retro_report` | 无进展复盘 | 假设 + 实际尝试 + 换掉的做法；重复假设会被拒 |
@@ -200,7 +200,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `waitPolicy` | 前台长等、对同一 job 反复轮询 | 转后台 + `job_output`，或缩短等待 |
 | `grillGate` | 没写 `SCOPE.md` 就写产品代码 | 先把目标 / 边界 / 验收 / 决策写进 `SCOPE.md` |
 | `scriptRationGuard` | 只差常量的复制脚本、同会话第 3 个脚本 | 合并参数；确实不能合并写 `# no-param-merge: <理由>` |
-| 门禁卡片 | 项目自定义正则 / 版本命名 | 按卡片提示修正；同一张卡对同一 agent 最多拦 2 次 |
+| 门禁卡片 | 项目自定义正则 / 版本命名（仅人类可启用） | 按卡片提示修正；agent 只能写停用草案，不能自行启停或删除；同一张卡对同一 agent 最多拦 2 次 |
 
 `behaviourGuards: false` 一次关掉行为门禁总开关；单项也有开关。断路器按 Agent × 规则 × 目标分桶，写 `trace_report` 只清该桶，别的文件 / 规则失败互不牵连。
 
@@ -232,7 +232,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 - `store-locator`：显式配置 `storeDir` 时写入稳定指针 `~/.dsh/project-docs-store.json`（可用 `DSH_PROJECT_DOCS_POINTER` 覆盖）。若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status.store_source` 标明 `config` / `pointer` / `default`。
 - `environment_facts`：实时返回 `secrets`（只列文件名、字节数、令牌类型，不读取或回显正文）、`git`（当前会话绑定目录的分支、HEAD、是否 linked worktree、未提交改动）、`profile`（`cordis.patch.yml` 字节数/行数与同目录备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
 - 机械提醒：GitHub 401/403 时列出候选令牌文件（`GITHUB_TOKEN_FILE` 可指定）；重启 Host 或写 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内；`status.environment_facts.cwd` 优先使用当前会话绑定目录。
-- 门禁卡片：`save_gate_card` / `remove_gate_card` / `list_gate_cards` 管理 `projects/<id>/memory/gates.json`；支持 `command-regex`（仅 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming`；保存 `version-naming` 卡片时同时写入 L1 `rule` 事实，发布脚本加载该项目卡片一起校验。
+- 门禁卡片由**人类**掌控：`projects/<id>/memory/gates.json` 支持 `command-regex`（仅 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming`；保存 `version-naming` 卡片时同时写入 L1 `rule` 事实，发布脚本加载该项目卡片一起校验。agent 的 `save_gate_card` 只能新建**停用草案**（即使参数写 `gate_enabled: true` 也会被忽略，且不能覆盖已有卡片），`remove_gate_card` 恒拒；只读 `list_gate_cards` 仍可查看。检查并启用、修改、停用或删除规则，由人类在项目详情页的「门禁卡」子页面完成：面板 POST 走已鉴权的项目文档路由，并须带 `x-project-docs: 1` 且不来自跨站请求（`Sec-Fetch-Site` 为跨站或 `Origin` 不匹配时拒绝；无这些头的非浏览器客户端不在该浏览器边界内）。卡片被命中时，报错会明确写「门禁卡片 · 卡片标题」，并告知人类去「门禁卡」页面处理。这是流程约束而不是 OS 安全沙箱：有本机文件权限的代码仍可直接改 `gates.json`，能带任意请求头的本机 HTTP 客户端也可调用面板路由。
 
 ### 安全模型与信任边界
 
@@ -278,7 +278,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | `mechanicalReminder` | `true` | 环境事实与动作前机械提醒；`false` 或 `{ enabled: false }` 关闭 |
 | `memoryCard` | `true` | 在系统提示尾部注入 L3 状态卡；`false` 关闭 |
 | `memoryObserve` | `true` | 记录宿主压缩事件到 `.memory-compaction.jsonl`；`false` 关闭 |
-| `gateCards` | `true` | 执行项目 `memory/gates.json` 中的正则门禁卡片；`false` 关闭 |
+| `gateCards` | `true` | 执行项目 `memory/gates.json` 中**已由人类启用**的门禁卡片；`false` 关闭 |
 | `longCommandGuard` | `true` | 超过 30 秒的前台命令打回一次，要求 `run_in_background` 或 `timeoutMs: 30000` |
 | `longCommandPatterns` | 内置清单 | 覆盖长命令匹配模式（字符串或正则数组） |
 | `repeatReadGuard` | `true` | 同一文件没变又被重读时打回 |
@@ -317,14 +317,14 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ```bash
 npm run lint       # ESLint 静态检查（当前 0 error）
 npm run privacy    # 隐私扫描（凭据 / 绝对路径 / 令牌等），退出码非 0 即命中
-npm test           # 66 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
+npm test           # 67 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.28-hotfix.1`（修复重新交付，构建 `20261228-2`）继续沿用该 CalVer 政策；被撤回的 `26.12.28` 已作为同日历史基线归档，其缺陷与修复见 [docs/RELEASE-26.12.28-hotfix.1.md](docs/RELEASE-26.12.28-hotfix.1.md)。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.29`（门禁卡改由人类启停，构建 `20261229-1`）继续沿用该 CalVer 政策；被撤回的 `26.12.28` 已作为同日历史基线归档，其缺陷与修复见 [docs/RELEASE-26.12.28-hotfix.1.md](docs/RELEASE-26.12.28-hotfix.1.md)，本版说明见 [docs/RELEASE-26.12.29.md](docs/RELEASE-26.12.29.md)。
 
 ## 常见坑
 
