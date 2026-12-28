@@ -89,7 +89,6 @@ const BASE_CONFIG = {
   circuitBreaker: false,
   proofGate: false,
   projectBinding: false,
-  humanGate: false,
 }
 
 function runScenario(name, config, setup) {

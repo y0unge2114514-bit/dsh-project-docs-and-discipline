@@ -172,7 +172,7 @@ function fakeUpdate({ ok = true, delayMs = 50 } = {}) {
 await test('版本接口：冷启动最多等 coldTimeoutMs，超时就立刻回，不让请求挂住', async () => {
   const references = fakeCtx({ fetch: fakeFetch().impl })
   // coldTimeoutMs: 0 → 不等待，立刻回 { source: 'timeout' }，刷新在后台继续跑。
-  plugin.apply(references.ctx, { humanGate: false, versionColdTimeoutMs: 0 })
+  plugin.apply(references.ctx, { versionColdTimeoutMs: 0 })
   const result = await call(references, { path: '/api/version' })
   assert.equal(result.status, 200, `版本接口应回 200，实际 ${result.status}：${result.raw.slice(0, 200)}`)
   assert.equal(result.body?.ok, true, '响应缺少 ok:true')
@@ -183,7 +183,7 @@ await test('版本接口：冷启动最多等 coldTimeoutMs，超时就立刻回
 await test('版本接口：第二次读命中缓存，不再发起网络请求', async () => {
   const remote = fakeFetch()
   const references = fakeCtx({ fetch: remote.impl })
-  plugin.apply(references.ctx, { humanGate: false, versionColdTimeoutMs: 0 })
+  plugin.apply(references.ctx, { versionColdTimeoutMs: 0 })
   await call(references, { path: '/api/version' })
   // 后台刷新要读本地版本号 + 一次假的远端请求，实测 160–260 ms，固定 sleep 200ms 会偶发抖动。
   // 轮询到缓存落地（上限 2s），不让测试依赖机器速度。
@@ -209,7 +209,7 @@ await test('版本接口：第二次读命中缓存，不再发起网络请求',
 
 await test('版本接口：响应里带 local 或 error 之一，前端能显示', async () => {
   const references = fakeCtx({ fetch: fakeFetch().impl })
-  plugin.apply(references.ctx, { humanGate: false, versionColdTimeoutMs: 0 })
+  plugin.apply(references.ctx, { versionColdTimeoutMs: 0 })
   await call(references, { path: '/api/version' })
   await new Promise((resolve) => setTimeout(resolve, 200))
   const result = await call(references, { path: '/api/version' })
@@ -222,7 +222,7 @@ await test('版本接口：响应里带 local 或 error 之一，前端能显示
 
 await test('更新接口：确认后立刻回 202 和 jobId，拉取在后台跑', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   const result = await call(references, { method: 'POST', path: '/api/update', body: { confirm: true } })
   assert.equal(result.status, 202, `更新接口应回 202，实际 ${result.status}：${result.raw.slice(0, 200)}`)
   assert.equal(result.body?.ok, true)
@@ -233,7 +233,7 @@ await test('更新接口：确认后立刻回 202 和 jobId，拉取在后台跑
 
 await test('更新接口：没确认时仍然拒绝', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   const result = await call(references, { method: 'POST', path: '/api/update', body: { confirm: false } })
   assert.equal(result.status, 400)
   assert.match(result.raw, /confirm_required/)
@@ -241,7 +241,7 @@ await test('更新接口：没确认时仍然拒绝', async () => {
 
 await test('更新接口：asyncTasks:false 时退回原来的同步行为', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, asyncTasks: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { asyncTasks: false, updateRunner: fakeUpdate() })
   const result = await call(references, { method: 'POST', path: '/api/update', body: { confirm: true } })
   assert.equal(result.status, 200, `关掉后台任务后应回 200，实际 ${result.status}`)
   assert.equal(result.body?.jobId, undefined, '关掉后不该再返回 jobId')
@@ -251,7 +251,7 @@ await test('更新接口：asyncTasks:false 时退回原来的同步行为', asy
 
 await test('任务列表：能看到刚启动的更新任务', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   const started = await call(references, { method: 'POST', path: '/api/update', body: { confirm: true } })
   const jobId = started.body?.jobId
   let found = null
@@ -270,7 +270,7 @@ await test('任务列表：能看到刚启动的更新任务', async () => {
 
 await test('任务列表：空的时候也回 200 和空数组', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   const result = await call(references, { path: '/api/jobs' })
   assert.equal(result.status, 200)
   assert.ok(Array.isArray(result.body?.jobs), `jobs 不是数组：${result.raw.slice(0, 120)}`)
@@ -279,7 +279,7 @@ await test('任务列表：空的时候也回 200 和空数组', async () => {
 
 await test('任务列表：limit 参数被尊重', async () => {
   const references = fakeCtx()
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   for (let i = 0; i < 3; i += 1) {
     await call(references, { method: 'POST', path: '/api/update', body: { confirm: true } })
   }
@@ -301,7 +301,7 @@ await test('任务总线：宿主提供 jobs 服务时 mode=host', async () => {
     },
   }
   const references = fakeCtx({ jobs: hostJobs })
-  plugin.apply(references.ctx, { humanGate: false, updateRunner: fakeUpdate() })
+  plugin.apply(references.ctx, { updateRunner: fakeUpdate() })
   const result = await call(references, { method: 'POST', path: '/api/update', body: { confirm: true } })
   assert.equal(result.status, 202)
   assert.equal(result.body?.mode, 'host', `应有宿主模式，实际 ${result.body?.mode}`)

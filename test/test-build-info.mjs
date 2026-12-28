@@ -22,13 +22,10 @@ test('构建号横幅带 build、pid 与 ISO 启动时间', () => {
 
 test('功能开关按真实值显示开/关，没配置时按默认开', () => {
   const on = describeFeatures({ projectBinding: true, subagentTeam: true, docNeedGate: true })
-  assert.match(on, /人类确认码门禁：开/)
   assert.match(on, /项目归属确认：开/)
   assert.match(on, /子 agent 预算：开/)
   const off = describeFeatures({ projectBinding: false, subagentTeam: false, docNeedGate: false })
-  assert.match(off, /人类确认码门禁：开/)
   assert.match(off, /项目归属确认：关/)
-  assert.match(describeFeatures({ humanGate: false }), /人类确认码门禁：关/)
   assert.match(off, /子 agent 预算：关/)
   const empty = describeFeatures(undefined)
   assert.match(empty, /项目归属确认：开/)

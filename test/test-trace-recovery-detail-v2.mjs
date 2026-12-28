@@ -60,7 +60,7 @@ try {
   const first = fakeCtx(agent)
   firstCleanup = first.cleanup
   const { ctx, registered, handlers } = first
-  plugin.apply(ctx, { humanGate: false, storeDir: dir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
+  plugin.apply(ctx, { storeDir: dir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
   const writeTool = registered.get('project_docs_write')
   await writeTool.execute({ action: 'create_project', id: 'trace-detail', title: 'Trace detail', root: dir })
   const observers = handlers.filter(({ name }) => name === 'tools/result')
@@ -82,7 +82,7 @@ try {
   const triggerId = `${states[0].tripped.fingerprint}@${states[0].tripped.at}`
   const next = fakeCtx(agent)
   nextCleanup = next.cleanup
-  plugin.apply(next.ctx, { humanGate: false, storeDir: dir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
+  plugin.apply(next.ctx, { storeDir: dir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, requireDocsBeforeWrite: false, skillGate: false })
   const nextWriteTool = next.registered.get('project_docs_write')
   const missingTarget = await nextWriteTool.execute({ action: 'trace_report', project: 'trace-detail', trigger_id: triggerId, evidence: complete }).then(() => null, (caught) => caught)
   assert.ok(missingTarget)

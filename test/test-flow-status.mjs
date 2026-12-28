@@ -176,7 +176,7 @@ const artifact = join(projRoot, 'dist', 'app.js')
 await writeFile(artifact, 'console.log(1)\n', 'utf8')
 
 const { ctx, registered } = fakeCtx({ agent: { id: 'session-flow' } })
-plugin.apply(ctx, { humanGate: false, ...baseConfig, storeDir })
+plugin.apply(ctx, { ...baseConfig, storeDir })
 const read = registered.get('project_docs')
 const write = registered.get('project_docs_write')
 
@@ -344,7 +344,7 @@ await test('flow_status：任务板来自 TeamService 真实快照，阻塞任�
     },
   }
   const second = fakeCtx({ agent: teamAgent, services: { agentTeams } })
-  plugin.apply(second.ctx, { humanGate: false, ...baseConfig, storeDir })
+  plugin.apply(second.ctx, { ...baseConfig, storeDir })
   const read2 = second.registered.get('project_docs')
   const status = await read2.execute({ action: 'flow_status', project: 'p1' })
   assert.equal(status.tasks.scope, 'team-session')
