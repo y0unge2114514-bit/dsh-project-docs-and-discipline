@@ -109,7 +109,7 @@ const plugin = await import('../lib/index.js')
 
 function writeToolOf() {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const tool = registered.get('project_docs_write')
   assert.ok(tool, 'project_docs_write 未注册')
   return tool
@@ -190,7 +190,7 @@ await test('渲染文案保留 examined 维度与 hash 便于追溯', async () =
 
 await test('纪律提示的「交付要证据」条目带自陈限定', async () => {
   const { ctx, sections } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const discipline = sections.find((section) => section.name === 'project-docs-discipline')
   assert.ok(discipline, '纪律段未注入')
   const text = String(discipline.text ?? '')

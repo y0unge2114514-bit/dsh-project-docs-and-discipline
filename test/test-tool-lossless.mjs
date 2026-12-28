@@ -89,7 +89,7 @@ await test('project_docs / project_docs_write 全部动作返回值无损 JSON',
   try {
     const storeDir = path.join(root, 'store')
     const { ctx, registered } = fakeCtx()
-    plugin.apply(ctx, { storeDir, memoryCard: false, modelFingerprint: false })
+    plugin.apply(ctx, { humanGate: false, storeDir, memoryCard: false, modelFingerprint: false })
     const read = registered.get('project_docs')
     const write = registered.get('project_docs_write')
     assert.ok(read, '应注册 project_docs')
@@ -156,7 +156,7 @@ await test('最小参数调用（省略全部可选字段）返回值也无损 J
   try {
     const storeDir = path.join(root, 'store')
     const { ctx, registered } = fakeCtx()
-    plugin.apply(ctx, { storeDir, memoryCard: false, modelFingerprint: false })
+    plugin.apply(ctx, { humanGate: false, storeDir, memoryCard: false, modelFingerprint: false })
     const read = registered.get('project_docs')
     const write = registered.get('project_docs_write')
 

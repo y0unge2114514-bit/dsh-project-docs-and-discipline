@@ -139,7 +139,7 @@ await test('宿主缺 webServer/systemPrompt、tools.guard 缺失、kb 注册抛
     noGuard: true,
     registerThrowsFor: 'kb',
   })
-  assert.doesNotThrow(() => plugin.apply(ctx, {}))
+  assert.doesNotThrow(() => plugin.apply(ctx, { humanGate: false,}))
   assert.ok(registered.has('project_docs'), 'project_docs 应继续注册')
   assert.ok(registered.has('project_docs_write'), 'project_docs_write 应继续注册')
   assert.equal(registered.has('kb'), false, '失败的工具不应被登记')
@@ -151,7 +151,7 @@ await test('宿主路由重复、systemPrompt.section 抛错、sessions 获取�
     sectionThrows: true,
     sessionsThrows: true,
   })
-  assert.doesNotThrow(() => plugin.apply(ctx, {}))
+  assert.doesNotThrow(() => plugin.apply(ctx, { humanGate: false,}))
   assert.ok(registered.has('project_docs'))
   assert.ok(registered.has('project_docs_write'))
   assert.ok(registered.has('kb'))
@@ -159,7 +159,7 @@ await test('宿主路由重复、systemPrompt.section 抛错、sessions 获取�
 
 await test('tools.guard 缺失时 status.host_compat 如实标记降级', async () => {
   const { ctx, registered } = fakeCtx({ noGuard: true, noWebServer: true })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const status = await registered.get('project_docs').execute({ action: 'status' })
   assert.ok(Array.isArray(status.host_compat), 'status 应包含 host_compat 数组')
   const guard = status.host_compat.find((item) => item.capability === 'tools.guard')
@@ -172,14 +172,14 @@ await test('tools.guard 缺失时 status.host_compat 如实标记降级', async 
 
 await test('status 返回值是无损 JSON（不含 undefined）', async () => {
   const { ctx, registered } = fakeCtx({ noGuard: true, noWebServer: true })
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   const status = await registered.get('project_docs').execute({ action: 'status' })
   assertLossless(status, 'status')
 })
 
 await test('agent/created 监听器收到畸形载荷也不向外抛', async () => {
   const { ctx, handlers } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   for (const entry of handlers.filter((item) => item.name === 'agent/created')) {
     assert.doesNotThrow(() => entry.fn(undefined), 'agent/created 监听器不应因空载荷抛错')
     assert.doesNotThrow(() => entry.fn({ agent: null }), 'agent/created 监听器不应因空 agent 抛错')
@@ -189,7 +189,7 @@ await test('agent/created 监听器收到畸形载荷也不向外抛', async () 
 
 await test('路由显式声明 auth:"required"，不依赖已移除的 authorizeIndex', async () => {
   const { ctx, routes } = fakeCtx()
-  plugin.apply(ctx, {})
+  plugin.apply(ctx, { humanGate: false,})
   assert.equal(routes.length, 1, '应注册一条 project-docs 路由')
   assert.equal(routes[0].auth, 'required')
 })
@@ -211,7 +211,7 @@ await test('配置缺失且默认库为空时回退指针库，status 暴露 sto
     process.env.DSH_HOME = path.join(root, 'profile')
     process.env.DSH_PROJECT_DOCS_POINTER = pointer
     const { ctx, registered } = fakeCtx()
-    plugin.apply(ctx, {})
+    plugin.apply(ctx, { humanGate: false,})
     const status = await registered.get('project_docs').execute({ action: 'status' })
     assert.equal(status.store_source, 'pointer')
     assert.equal(status.store_dir, path.resolve(real))
@@ -235,7 +235,7 @@ await test('status 暴露 environment_facts，机械提醒门禁在缺备份时�
     mkdirSync(process.env.DSH_PROFILE_DIR, { recursive: true })
     writeFileSync(path.join(process.env.DSH_PROFILE_DIR, 'cordis.patch.yml'), 'a: 1\n', 'utf8')
     const { ctx, registered, guards } = fakeCtx()
-    plugin.apply(ctx, { storeDir: path.join(root, 'store') })
+    plugin.apply(ctx, { humanGate: false, storeDir: path.join(root, 'store') })
     const status = await registered.get('project_docs').execute({ action: 'status' })
     assert.ok(status.environment_facts, 'status 应包含 environment_facts')
     assert.equal(status.environment_facts.profile.patch.exists, true)
@@ -256,7 +256,7 @@ await test('status 暴露 environment_facts，机械提醒门禁在缺备份时�
 
 await test('status 暴露 task_bus 诊断：无 jobs 服务时为 local，并记入 host_compat', async () => {
   const { ctx, registered } = fakeCtx()
-  plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-local-none') })
+  plugin.apply(ctx, { humanGate: false, storeDir: path.join(tmpdir(), 'pd-task-bus-local-none') })
   const status = await registered.get('project_docs').execute({ action: 'status' })
   assert.equal(status.task_bus.host_jobs_available, false)
   assert.equal(status.task_bus.preferred_mode, 'local')
@@ -267,7 +267,7 @@ await test('status 暴露 task_bus 诊断：无 jobs 服务时为 local，并记
 
 await test('status 暴露 task_bus 诊断：jobs.start 可用时优先 host', async () => {
   const { ctx, registered } = fakeCtx({ jobs: { start() { return 'job-1' } } })
-  plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-host-ok') })
+  plugin.apply(ctx, { humanGate: false, storeDir: path.join(tmpdir(), 'pd-task-bus-host-ok') })
   const status = await registered.get('project_docs').execute({ action: 'status' })
   assert.equal(status.task_bus.host_jobs_available, true)
   assert.equal(status.task_bus.preferred_mode, 'host')
@@ -278,7 +278,7 @@ await test('status 暴露 task_bus 诊断：jobs.start 可用时优先 host', as
 
 await test('jobs 服务形状不符时安全降级并记录，不影响注册', () => {
   const { ctx, registered } = fakeCtx({ jobs: { start: 'not-a-function' } })
-  assert.doesNotThrow(() => plugin.apply(ctx, { storeDir: path.join(tmpdir(), 'pd-task-bus-bad-shape') }))
+  assert.doesNotThrow(() => plugin.apply(ctx, { humanGate: false, storeDir: path.join(tmpdir(), 'pd-task-bus-bad-shape') }))
   assert.ok(registered.has('project_docs'))
 })
 
@@ -288,7 +288,7 @@ await test('remember/recall 工具动作读写 L1 账本，压缩事件进入 st
     const storeDir = path.join(root, 'store')
     await store.createProject(storeDir, { id: 'demo', title: 'Demo', seed: false })
     const { ctx, registered, handlers } = fakeCtx()
-    plugin.apply(ctx, { storeDir })
+    plugin.apply(ctx, { humanGate: false, storeDir })
     const written = await registered.get('project_docs_write').execute({
       action: 'remember',
       project: 'demo',
@@ -338,7 +338,7 @@ await test('门禁卡片动作与运行时 guard 生效，且同一张卡最多�
     const storeDir = path.join(root, 'store')
     await store.createProject(storeDir, { id: 'demo', title: 'Demo', seed: false })
     const { ctx, registered, guards } = fakeCtx({ initiator: { id: 'a1' } })
-    plugin.apply(ctx, { storeDir })
+    plugin.apply(ctx, { humanGate: false, storeDir })
     await registered.get('project_docs_write').execute({ action: 'bind_project', project: 'demo' })
     const saved = await registered.get('project_docs_write').execute({
       action: 'save_gate_card',
@@ -397,7 +397,7 @@ await test('status.environment_facts.cwd 优先使用当前会话绑定的项目
       'utf8',
     )
     const { ctx, registered } = fakeCtx({ initiator: { id: 'a1' } })
-    plugin.apply(ctx, { storeDir })
+    plugin.apply(ctx, { humanGate: false, storeDir })
     const status = await registered.get('project_docs').execute({ action: 'status' })
     assert.equal(status.environment_facts.cwd, projectCwd)
   } finally {

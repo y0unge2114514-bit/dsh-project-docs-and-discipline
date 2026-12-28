@@ -470,6 +470,13 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 4. 修 `lib/index.js` 计划门禁在「用户确认仍在有效期」时调用 `noteGate` 抛 `ReferenceError` 的回归（`silentStates` / `noteGate` 必须在 `supervisorOn` 之外声明）；新增 `test-workflow.mjs` 场景覆盖有效确认与过期确认两条路径。单测需模拟「apply 后才创建的 agent」，因为已存在的活 Agent 会被计划门禁按设计豁免。
 5. 版本仍遵循 CalVer `YY.MM.DD` + 同日 `-hotfix.N`；本次 `26.12.26-hotfix.2` 对应构建 `20261226-3`。
 
+### 0.34 人类确认码：自签同意不是同意（26.12.28）
+
+1. 「用户已同意」「可以用 pwsh 测试」「我已确认项目」这类 **agent 自己写出的文字、工具参数、选项回传、插件通知** 都不算人类确认。只有宿主标记 `role: "user"`、`source.kind === "user"` 且带非空 `rpcId` 的真实用户输入才能消费确认码；同一 `rpcId` 只消费一次。真实统一来源见 `lib/human-gate.js` 的 `consumeUserMessage`，`rpcId` 由 DSH 会话控制器在 Web 用户发送时签发。
+2. 插件层的 `humanGate` 默认开启（仅单测/回退可显式 `humanGate: false`）。唯一免确认清单是 `READ_ONLY_TOOL_NAMES` 加 `project_docs` / `kb` 的只读 action；未知工具和新工具一律先拦。确认不可被 `pwsh`、`run_code`、`ask_user_question` 或任何其它非白名单工具代答。
+3. 首次非只读调用前先由用户回复 `确认绑定 <6位码>` / `确认不建文档 <6位码>`；之后每次非只读调用按「工具名 + 完整参数的规范化 JSON」生成新码，用户回复 `确认操作 <6位码>`。展示参数不截断；旧码在下一个挑战或批准后作废；绑定记录带进程 `gateId`，重启、改项目或改参数都须重新确认。拒绝优先于求确认：已绑定项目外目标或已选不建文档后的写请求立即拒绝。
+4. `status.human_gate` 必须能区分「开启且 guard 已安装」与「降级未安装」；`installed: false` 时不得宣称人类确认码在保护会话。`describeFeatures` 显示真实开关。该门禁是宿主工具链上的约束，不是 OS 沙箱；同等文件权限的恶意代码仍可改插件或配置。
+
 ## 版本记录
 
 | 日期 | 版本 | 改动 | 原因 |
@@ -511,3 +518,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-25 | v4.9 | 新增 §0.31 recall 无损 JSON（`26.12.25-hotfix.6`）：`lib/memory-ledger.js` 的 `applySupersedes` 将 `supersededBy` 缺省改为 `null`；`test-memory-layers.mjs` 新增无损 JSON 断言（13 项）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261225-7` | 真实 Host 20261225-6 写入事实后调用 `recall` 报 `value is not lossless JSON` |
 | 2026-12-26 | v5.0 | README 重构与 `26.12.26-hotfix.1`：动态 release 徽章、官方 powered-by 文末徽章、动作/配置/测试计数同步；隐私扫描器允许本仓库公开 slug、README 安装示例单行化；`test-store` 临时目录按 pid+时间戳隔离；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261226-2` | 用户要求尽快出可用版：旧版本徽章失效、README 与 65 个测试文件/15 个写动作不一致、并行测试竞争导致 smoke 误失败 |
 | 2026-12-26 | v5.1 | 新增 §0.33 质量门与对外表述（`26.12.26-hotfix.2`）：README/package 改为「流程可审计」「机械辅助」，补安全模型与跨平台范围；引入 ESLint 10（`npm run lint` 纳入 CI 与 prepublishOnly）；修计划门禁有效确认时 `noteGate` 的 `ReferenceError` 并补回归；版本 `26.12.26-hotfix.2`，构建 `20261226-3` | 用户反馈与审计：不应把启发式门禁说成可验证正确性；缺少公开 CI 与静态检查；确认复用路径存在未测试的运行时回归 |
+| 2026-12-28 | v5.2 | 新增 §0.34 人类确认码（`26.12.28`）：`lib/human-gate.js` 只认宿主标记的真实用户消息（`source.kind === "user"` + `rpcId`）；`humanGate` 默认开，非只读白名单之外首调先绑定项目、逐次按工具名和完整参数指纹签发 6 位一次性确认码；旧自写绑定和旧进程绑定失效；`status.human_gate` 报告是否安装；`describeFeatures`、README 安全边界与发布说明同步；`test/test-human-gate.mjs` 13 项；构建 `20261228-1` | 用户实测 agent 写「用户已同意」即可骗过计划门禁、用 `pwsh`/`run_code` 绕过文件门禁、可自认项目并改绑；要求「尽可能麻烦人类用户」以免浪费 |

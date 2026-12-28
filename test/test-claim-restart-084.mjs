@@ -136,7 +136,7 @@ try {
 
   /* first process: create project + claim */
   const first = fakeCtx({ agent: { id: 'session-1' }, session: { header: { origin: 'main', cwd: root }, ownEvents: () => [] } })
-  plugin.apply(first.ctx, { ...baseConfig, storeDir })
+  plugin.apply(first.ctx, { humanGate: false, ...baseConfig, storeDir })
   const tool1 = first.registered.get('project_docs_write')
   await tool1.execute({ action: 'create_project', id: 'p1', title: 'P1', root })
   const claim = await tool1.execute({ action: 'claim_work', project: 'p1', agent: 'lead', scope: 'lib 门禁', paths: ['lib/**'], ttl_minutes: 120 })
@@ -149,7 +149,7 @@ try {
     call({ action: 'claim_work', project: 'p1', agent: 'lead', scope: 'lib 门禁', paths: ['lib/**'], ttl_minutes: 120 }),
   ]
   const second = fakeCtx({ agent: { id: 'session-1' }, session: { header: { origin: 'main', cwd: root }, ownEvents: () => historyEvents } })
-  plugin.apply(second.ctx, { ...baseConfig, storeDir })
+  plugin.apply(second.ctx, { humanGate: false, ...baseConfig, storeDir })
 
   await waitSnapshot(second.guards, editExecution('session-1', root, 'lib/a.js'), root)
 
@@ -176,7 +176,7 @@ try {
         ],
       },
     })
-    plugin.apply(third.ctx, { ...baseConfig, storeDir })
+    plugin.apply(third.ctx, { humanGate: false, ...baseConfig, storeDir })
     // 先等快照加载：探针是认领外的既有文件（按 risk-policy.js:280-282 应为 OVERWRITE），
     // 只用来确认快照已就绪，不在这里断言具体规则。
     const verdict = await waitSnapshot(third.guards, editExecution('session-2', root, 'lib/a.js'), root)
