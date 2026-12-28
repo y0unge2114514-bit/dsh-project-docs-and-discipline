@@ -316,7 +316,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ```bash
 npm run lint       # ESLint 静态检查（当前 0 error）
 npm run privacy    # 隐私扫描（凭据 / 绝对路径 / 令牌等），退出码非 0 即命中
-npm test           # 65 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
+npm test           # 66 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
@@ -367,7 +367,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   behaviour-guards.js  行为门禁
   ...                  其余策略与门禁模块
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release）
-test/                  65 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  66 个测试文件由 npm test 串联，另 5 个专项脚本
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

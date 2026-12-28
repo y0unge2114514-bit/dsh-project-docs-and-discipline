@@ -11,6 +11,7 @@
 - 拒绝优先于求确认：绑定到 A 后向 B 写、绑定到 A 后改绑或重复建项目、选择「不建文档」后写项目文档，都会立即拒绝，不给新的确认码。绑定记录写入 `userConfirmed: true` 与当前进程 `gateId`；`humanGate` 开启时 `bindingFor` 只认当前 `gateId` 且 `userConfirmed: true` 的记录，旧绑定、agent 自己写的绑定以及插件/DSH 重启前的确认全部失效。
 - `status` 新增 `human_gate`：`enabled`、`installed`（`tools.guard` 是否由宿主成功安装）、`pending_binding_options`、`pending_action_tool`、`approved_calls`；不泄露任何确认码。`features` 增「人类确认码门禁：开/关」。若宿主缺失 `tools.guard` 或注册失败，`installed` 为 `false` 且 `host_compat` 留诊断。
 - 新增 `test/test-human-gate.mjs`（13 项）：完整用户消息消费与单次 rpcId、提示/工具/选项等来源无效、绑定与改绑拒绝、逐次确认与指纹绑定、参数变更/码复用/旧码/过期/重启失效、`run_code` 等默认拦、只读白名单、诊断不泄密、项目写入链路集成。全量 66 个测试文件。
+- 顺带修正 `G-CIRCUIT` 误判：`lib/circuit-breaker.js` 的 `isSoftFailure` 原先只识别「参数…不能为空」，「认领人（agent） 不能为空」这类缺少必填字段的校验错误会被当成真实命令失败，两次即误锁断路器。现所有「不能为空」必填校验错误均不计入；`test/test-circuit-breaker.mjs` 增一条回归用例（17 项）。
 
 ## 验证
 
