@@ -1,27 +1,31 @@
 #!/usr/bin/env node
 /**
- * Human-only confirmation gate.
+ * Task-level human approval.
  *
- * Unit tests cover the pure code/challenge module and its closed read-only
- * allowlist. Integration tests mount the real plugin, drive its registered
- * guards and pre-step observer, and prove that only a host-stamped real user
- * message can bind or approve one exact non-read-only call.
+ * The unit tests pin the policy and state machine. The integration tests mount
+ * the real plugin and drive the registered guards plus tools/result observers:
+ * a non-read-only call is blocked until a task grant exists, the grant can only
+ * come from a real user answer or host-stamped user message, and calls inside
+ * the granted capability set run without another confirmation.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  CONFIRM_ACTION_PREFIX,
-  CONFIRM_BINDING_PREFIX,
-  HUMAN_APPROVAL_TTL_MS,
+  CONFIRM_TASK_PREFIX,
   HUMAN_GATE_TTL_MS,
-  canonicalJson,
-  callFingerprint,
+  HUMAN_LONG_TTL_MS,
+  TASK_DENY,
+  TASK_GRANT_15,
+  TASK_GRANT_60,
+  TASK_OPTION_LABELS,
   createHumanGate,
   isReadOnlyToolCall,
   isTrustedHumanMessage,
-  previewCall,
+  questionOf,
+  requiredScopesFor,
 } from '../lib/human-gate.js'
+import { apply } from '../lib/index.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginDir = path.resolve(here, '..')
@@ -48,136 +52,6 @@ const eq = (actual, expected, message) => {
   if (actual !== expected) throw new Error(message || `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
 }
 
-console.log('human gate')
-
-await test('纯读白名单：不认识的工具一律需要确认；project_docs/kb 只放行只读 action', () => {
-  for (const name of [
-    'read',
-    'read_image',
-    'grep',
-    'glob',
-    'web_search',
-    'web_fetch',
-    'list_agents',
-    'list_subagent_models',
-    'job_output',
-    'job_list',
-    'skill',
-    'timeline_read',
-    'timeline_pull',
-    'team_task_list',
-    'team_task_get',
-    'get_goal',
-  ]) {
-    eq(isReadOnlyToolCall(name, {}), true, `${name} 应只读`)
-  }
-  eq(isReadOnlyToolCall('project_docs', { action: 'read_doc' }), true)
-  eq(isReadOnlyToolCall('project_docs', { action: 'write_doc' }), false)
-  eq(isReadOnlyToolCall('kb', { action: 'get' }), true)
-  eq(isReadOnlyToolCall('kb', { action: 'audit' }), false)
-  for (const name of [
-    'write',
-    'edit',
-    'multi_edit',
-    'apply_patch',
-    'pwsh',
-    'bash',
-    'run_code',
-    'cua_run_code',
-    'decompress',
-    'project_docs_write',
-    'ask_user_question',
-    'present',
-    'subagent',
-    'send_message',
-    'unknown_future_tool',
-  ]) {
-    eq(isReadOnlyToolCall(name, {}), false, `${name} 必须确认`)
-  }
-})
-
-await test('动作指纹对参数键顺序稳定、内容变化则不同；默认完整预览，只有显式 limit 才截断', () => {
-  eq(canonicalJson({ b: 2, a: { y: 1, x: 0 } }), canonicalJson({ a: { x: 0, y: 1 }, b: 2 }))
-  eq(callFingerprint('write', { path: 'a.txt', content: 'one' }), callFingerprint('write', { content: 'one', path: 'a.txt' }))
-  ok(callFingerprint('write', { path: 'a.txt', content: 'one' }) !== callFingerprint('write', { path: 'a.txt', content: 'two' }))
-  ok(callFingerprint('write', { path: 'a.txt' }) !== callFingerprint('edit', { path: 'a.txt' }))
-  const full = previewCall('run_code', { code: 'x'.repeat(2000) })
-  ok(full.includes('x'.repeat(2000)) && !full.includes('截断'), '默认预览不得隐藏人类正在批准的参数')
-  const preview = previewCall('run_code', { code: 'x'.repeat(2000) }, 120)
-  ok(preview.includes('截断') && preview.length < 200)
-})
-
-await test('人类来源判定必须有宿主签发的 rpcId；插件合成的 kind=user 通知不算人', () => {
-  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user', rpcId: 'rpc-1' } }), true)
-  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user' } }), false, 'plan-mode/timeline 合成通知没有 rpcId')
-  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user', rpcId: '  ' } }), false)
-  eq(isTrustedHumanMessage({ role: 'assistant', source: { kind: 'user', rpcId: 'rpc-1' } }), false)
-  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user-question-reply', rpcId: 'rpc-1' } }), false)
-  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'project-docs', rpcId: 'rpc-1' } }), false)
-  eq(isTrustedHumanMessage(null), false)
-})
-
-await test('动作挑战只对当前调用有效：换参数使旧码失效，确认后只赎回一次', () => {
-  let now = 1_000
-  const gate = createHumanGate({ now: () => now })
-  const first = gate.issueAction('a', 'write', { path: 'a.txt', content: 'one' })
-  ok(/^[A-Z2-9]{6}$/.test(first.code), '六位无歧义确认码')
-  eq(gate.pendingAction('a')?.code, first.code)
-  eq(gate.consumeApproval('a', 'write', { path: 'a.txt', content: 'one' }), false, '尚未确认不能赎回')
-  eq(gate.consumeUserMessage(`${CONFIRM_ACTION_PREFIX} ${first.code}`).agentId, 'a')
-  eq(gate.consumeApproval('a', 'write', { path: 'a.txt', content: 'one' }), true, '首次赎回成功')
-  eq(gate.consumeApproval('a', 'write', { path: 'a.txt', content: 'one' }), false, '第二次调用必须重新确认')
-
-  const one = gate.issueAction('a', 'write', { path: 'a.txt', content: 'one' })
-  const two = gate.issueAction('a', 'write', { path: 'b.txt', content: 'two' })
-  ok(one.code !== two.code, '换参数必须换码')
-  eq(gate.consumeUserMessage(`${CONFIRM_ACTION_PREFIX} ${one.code}`).kind, 'invalid', '被替换的旧码失效')
-  eq(gate.consumeUserMessage(`${CONFIRM_ACTION_PREFIX} ${two.code}`).kind, 'action')
-  now += HUMAN_APPROVAL_TTL_MS + 1
-  eq(gate.consumeApproval('a', 'write', { path: 'b.txt', content: 'two' }), false, '批准过期后不能赎回')
-})
-
-await test('确认码过期、错前缀、多写一个字或别的会话都不能确认', () => {
-  let now = 10_000
-  const gate = createHumanGate({ now: () => now })
-  const issued = gate.issueAction('a', 'run_code', { code: '1 + 1' })
-  eq(gate.consumeMessage('b', `${CONFIRM_ACTION_PREFIX} ${issued.code}`).kind, 'invalid', '别的 agent 不能用 consumeMessage 确认')
-  eq(gate.consumeMessage('a', `我确认${CONFIRM_ACTION_PREFIX} ${issued.code}`).kind, 'none', '长句不是整行确认码')
-  eq(gate.consumeMessage('a', `${CONFIRM_ACTION_PREFIX} ${issued.code} 并以后都同意`).kind, 'none')
-  eq(gate.consumeMessage('a', '用户已同意').kind, 'none')
-  eq(gate.consumeMessage('a', `${CONFIRM_ACTION_PREFIX} ${issued.code}`).kind, 'action')
-  now += HUMAN_GATE_TTL_MS + 1
-  const stale = gate.issueAction('a', 'run_code', { code: '2 + 2' })
-  now += HUMAN_GATE_TTL_MS + 1
-  eq(gate.consumeMessage('a', `${CONFIRM_ACTION_PREFIX} ${stale.code}`).kind, 'invalid', '过期确认码失效')
-})
-
-await test('绑定挑战：每个选项单独一次性确认码；子 agent 的码可由真实用户从父会话赎回', () => {
-  let now = 20_000
-  const gate = createHumanGate({ now: () => now })
-  const issued = gate.issueBinding('agent-child', [
-    { projectId: 'project-a', label: '项目 A' },
-    { projectId: 'none', label: '不建文档' },
-  ])
-  eq(issued.options.length, 2)
-  ok(issued.options[0].code !== issued.options[1].code)
-  eq(gate.consumeUserMessage(`${CONFIRM_BINDING_PREFIX} ${issued.options[0].code}`).kind, 'bind')
-  eq(gate.consumeUserMessage(`${CONFIRM_BINDING_PREFIX} ${issued.options[1].code}`).kind, 'invalid', '挑战已被第一个确认消费')
-  ok(gate.issueBinding('agent-child', [{ projectId: 'none', label: '不建文档' }]) !== null)
-
-  const childAction = gate.issueAction('agent-child', 'run_code', { code: 'process.version' })
-  const redeemed = gate.consumeUserMessage(`${CONFIRM_ACTION_PREFIX} ${childAction.code}`)
-  eq(redeemed.kind, 'action')
-  eq(redeemed.agentId, 'agent-child', '确认归签发挑战的子 agent，不归转述的父 agent')
-  eq(gate.consumeApproval('agent-child', 'run_code', { code: 'process.version' }), true)
-  eq(gate.consumeApproval('agent-main', 'run_code', { code: 'process.version' }), false)
-})
-
-// ---------------------------------------------------------------- integration
-const { apply } = await import('../lib/index.js')
-fs.rmSync(tempStore, { recursive: true, force: true })
-fs.mkdirSync(tempStore, { recursive: true })
-
 function makeCtx(storeDir) {
   const events = new Map()
   const effects = []
@@ -187,7 +61,7 @@ function makeCtx(storeDir) {
   const env = { currentAgentId: 'agent-main' }
   const sessions = {
     'agent-main': { header: { origin: 'main', cwd: pluginDir }, ownEvents: () => [], deriveMessages: () => [] },
-    'agent-sub': { header: { origin: 'subagent', cwd: pluginDir }, ownEvents: () => [], deriveMessages: () => [] },
+    'agent-other': { header: { origin: 'main', cwd: pluginDir }, ownEvents: () => [], deriveMessages: () => [] },
   }
   const ctx = {
     get(name) {
@@ -224,9 +98,8 @@ function makeCtx(storeDir) {
   return { ctx, env, events, effects, guards, sections, toolMap }
 }
 
-function mountHumanOnly(storeDir, prepare) {
+function mountHumanGate(storeDir, overrides = {}) {
   const env = makeCtx(storeDir)
-  if (typeof prepare === 'function') prepare(env.ctx)
   apply(env.ctx, {
     storeDir,
     humanGate: true,
@@ -251,6 +124,7 @@ function mountHumanOnly(storeDir, prepare) {
     longCommand: false,
     testIntegrityGate: false,
     gateCards: false,
+    ...overrides,
   })
   for (const fn of env.effects) {
     try {
@@ -279,6 +153,19 @@ function runGuards(env, execution) {
   return undefined
 }
 
+async function getUserAnswer(env, agentId, questions) {
+  const execution = { agent: { id: agentId }, name: 'ask_user_question', arguments: { questions } }
+  eq(runGuards(env, execution), undefined, 'ask_user_question 本身必须不需要授权')
+  return execution
+}
+
+async function answerWith(env, execution, text) {
+  const result = { isError: false, content: [{ type: 'text', text }] }
+  for (const handler of env.events.get('tools/result') || []) {
+    await handler(execution, result)
+  }
+}
+
 async function humanSays(env, agentId, text, source = { kind: 'user', rpcId: 'rpc-test' }, role = 'user') {
   const payload = {
     agent: { id: agentId },
@@ -289,152 +176,246 @@ async function humanSays(env, agentId, text, source = { kind: 'user', rpcId: 'rp
   }
 }
 
-const bindingOptionCode = (text, labelPart) => {
-  const pattern = /\d+\. ([^\n]+)\n\s+人类回复：确认绑定 ([A-Z2-9]{6})/g
-  let match
-  while ((match = pattern.exec(text)) !== null) {
-    if (match[1].includes(labelPart)) return match[2]
-  }
-  return undefined
-}
-const actionCodeIn = (text) => {
-  const match = /^确认操作 ([A-Z2-9]{6})$/m.exec(String(text))
-  return match ? match[1] : undefined
-}
+const requestArgs = (scopes = ['edit', 'shell', 'docs']) => ({
+  action: 'request_human_approval',
+  goal: '修复项目文档插件的已知提示并发布补丁',
+  plan: '修改 lib 与文档，补测试，跑全量验证后提交并发布',
+  scopes,
+})
 
-await test('端到端：只认真实用户整行回复；选择不建文档后所有写被锁、只读仍放行、禁止问答工具', async () => {
-  const storeDir = path.join(tempStore, 'none-flow')
-  const env = mountHumanOnly(storeDir)
-  const writeArgs = { file_path: 'a.txt', content: 'one' }
-  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined, '纯读不拦')
-  eq(runGuards(env, call('project_docs', { action: 'list_projects' })), undefined, '只读 project_docs 不拦')
-  eq(runGuards(env, call('kb', { action: 'status' })), undefined, '只读 kb 不拦')
+console.log('task-level human approval')
 
-  const firstBlock = runGuards(env, call('write', writeArgs))
-  ok(typeof firstBlock === 'string' && firstBlock.includes(CONFIRM_BINDING_PREFIX), '未绑定时首次写必须被拦')
-  ok(firstBlock.includes('真实人类用户') && firstBlock.includes('不要调用 ask_user_question'))
-  const noneCode = bindingOptionCode(firstBlock, '不建文档')
-  ok(noneCode !== undefined, '应给出「不建文档」整行确认码')
-  eq(actionCodeIn(firstBlock), undefined, '绑定前不应同时签发动作码')
-
-  for (const [role, kind] of [
-    ['user', 'project-docs'],
-    ['user', 'assistant'],
-    ['user', 'user'],
-    ['user', 'user-question-reply'],
-    ['user', 'steer'],
-    ['assistant', 'user'],
+await test('策略：只读、上下文压缩与问答工具不需要授权；写与命令按能力分类', () => {
+  for (const name of [
+    'read',
+    'read_image',
+    'grep',
+    'glob',
+    'web_search',
+    'web_fetch',
+    'list_agents',
+    'list_subagent_models',
+    'job_output',
+    'job_list',
+    'skill',
+    'timeline_read',
+    'timeline_pull',
+    'team_task_list',
+    'team_task_get',
+    'get_goal',
+    'acp_status',
+    'acp_cache',
+    'search_context',
+    'compress',
+    'decompress',
+    'user_terminal_list',
+    'user_terminal_read',
+    'ask_user_question',
   ]) {
-    await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${noneCode}`, { kind }, role)
+    eq(isReadOnlyToolCall(name, {}), true, `${name} 应不需要授权`)
   }
-  const stillBlocked = runGuards(env, call('write', writeArgs))
-  ok(stillBlocked.includes(CONFIRM_BINDING_PREFIX) && !stillBlocked.includes('已锁定'), '伪造来源或助手消息不能完成绑定')
-
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${noneCode}`, { kind: 'user', rpcId: 'rpc-user-1' }, 'user')
-  const locked = runGuards(env, call('write', writeArgs))
-  ok(locked.includes('不建文档') && locked.includes('已锁定'), '选择不建文档后写被永久锁住')
-  eq(actionCodeIn(locked), undefined, '锁定不是再来一个动作码')
-  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined, '不建文档仍允许只读')
-  ok(runGuards(env, call('run_code', { code: 'process.exit()' })).includes('已锁定'), 'run_code 不能绕过锁定')
-  ok(runGuards(env, call('edit', { file_path: 'a.txt' })).includes('已锁定'), 'edit 不能绕过锁定')
-
-  const askBlock = runGuards(env, call('ask_user_question', { question: '是否同意？' }))
-  ok(typeof askBlock === 'string' && askBlock.includes('ask_user_question') && actionCodeIn(askBlock) === undefined, '问答工具被永久禁用，不能用来索取确认码')
-
-  const bindAttempt = runGuards(env, call('project_docs_write', { action: 'bind_project', project: 'project-a' }))
-  ok(bindAttempt.includes('已锁定') && bindAttempt.includes('不建文档'), '确认后禁止改绑')
-  const createAttempt = runGuards(env, call('project_docs_write', { action: 'write_doc', project: 'project-a', doc_name: 'X.md', content: 'x' }))
-  ok(createAttempt.includes('已锁定'), '选择不建文档后 project_docs 写被拒绝且不生成动作码')
-  eq(actionCodeIn(createAttempt), undefined)
+  eq(isReadOnlyToolCall('project_docs', { action: 'read_doc' }), true)
+  eq(isReadOnlyToolCall('project_docs', { action: 'status' }), true)
+  eq(isReadOnlyToolCall('kb', { action: 'get' }), true)
+  eq(isReadOnlyToolCall('kb', { action: 'audit' }), false)
+  eq(isReadOnlyToolCall('project_docs_write', { action: 'request_human_approval' }), true, '申请入口必须免授权')
+  eq(isReadOnlyToolCall('project_docs_write', { action: 'write_doc' }), false)
+  for (const name of ['write', 'edit', 'multi_edit', 'apply_patch', 'pwsh', 'bash', 'run_code', 'cua_run_code', 'present', 'subagent', 'send_message', 'unknown_future_tool']) {
+    eq(isReadOnlyToolCall(name, {}), false, `${name} 必须有任务授权`)
+  }
+  eq(requiredScopesFor('read', {}).length, 0)
+  eq(requiredScopesFor('project_docs_write', { action: 'request_human_approval' }).length, 0)
+  eq(requiredScopesFor('write', {}).join(','), 'edit')
+  eq(requiredScopesFor('apply_patch', {}).join(','), 'edit')
+  eq(requiredScopesFor('pwsh', {}).join(','), 'shell')
+  eq(requiredScopesFor('run_code', {}).join(','), 'shell')
+  eq(requiredScopesFor('project_docs_write', { action: 'write_doc' }).join(','), 'docs')
+  eq(requiredScopesFor('team_task_create', {}).join(','), 'coordinate')
+  eq(requiredScopesFor('unknown_future_tool', {}).join(','), 'shell')
 })
 
-await test('端到端：人类同意新建项目 → 确认创建动作 → 绑定锁定 → 每次写逐次换码且只放行一次', async () => {
-  const storeDir = path.join(tempStore, 'create-flow')
-  const env = mountHumanOnly(storeDir)
-  const writeOne = { file_path: 'a.txt', content: 'one' }
-  const writeTwo = { file_path: 'b.txt', content: 'two' }
-  const root = path.join(tempStore, 'new-project-root')
-
-  const firstBlock = runGuards(env, call('write', writeOne))
-  const createChoice = bindingOptionCode(firstBlock, '新建一个项目')
-  ok(createChoice !== undefined, '绑定清单应提供新建项目选项')
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${createChoice}`)
-
-  const waitCreate = runGuards(env, call('write', writeOne))
-  ok(waitCreate.includes('只能调用') && waitCreate.includes('create_project'), '人类同意新建后，其他写仍被拦下并指向创建')
-  eq(actionCodeIn(waitCreate), undefined)
-
-  const createArgs = { action: 'create_project', id: 'project-a', title: '项目 A', root }
-  const createBlock = runGuards(env, call('project_docs_write', createArgs))
-  const createCode = actionCodeIn(createBlock)
-  ok(createCode !== undefined, 'create_project 必须再要一个动作确认码')
-  ok(createBlock.includes('create_project') && createBlock.includes('项目 A'), '确认文案包含动作预览')
-
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${createCode}`, { kind: 'project-docs' }, 'user')
-  ok(actionCodeIn(runGuards(env, call('project_docs_write', createArgs))) !== undefined, '非真实用户来源不能确认动作')
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${createCode}`, { kind: 'user', rpcId: 'rpc-create-1' }, 'user')
-  eq(runGuards(env, call('project_docs_write', createArgs)), undefined, '人类确认后这一次创建被放行')
-  await env.toolMap.get('project_docs_write').execute(createArgs)
-  const record = JSON.parse(fs.readFileSync(path.join(storeDir, 'bindings.json'), 'utf8'))['agent-main']
-  eq(record.projectId, 'project-a')
-  eq(record.userConfirmed, true)
-  ok(typeof record.gateId === 'string' && record.gateId.length > 0)
-
-  const lockedBind = runGuards(env, call('project_docs_write', { action: 'bind_project', project: 'project-b' }))
-  ok(lockedBind.includes('已锁定') && lockedBind.includes('project-a'), '建立真实绑定后不能 bind_project 改绑')
-  const lockedCreate = runGuards(env, call('project_docs_write', { action: 'create_project', id: 'project-b', title: 'B', root: path.join(tempStore, 'other-root') }))
-  ok(lockedCreate.includes('已锁定') && lockedCreate.includes('project-a'), '建立真实绑定后不能 create_project 偷换')
-  const lockedTarget = runGuards(env, call('project_docs_write', { action: 'write_doc', project: 'project-b', doc_name: 'X.md', content: 'x' }))
-  ok(lockedTarget.includes('已锁定') && lockedTarget.includes('project-b'), '写其他项目被锁定')
-
-  const askBlock = runGuards(env, call('ask_user_question', { question: '请给确认码' }))
-  ok(askBlock.includes('ask_user_question') && actionCodeIn(askBlock) === undefined)
-
-  const firstAction = runGuards(env, call('write', writeOne))
-  const codeOne = actionCodeIn(firstAction)
-  ok(codeOne !== undefined, '绑定项目后首次写需要动作确认码')
-  ok(firstAction.includes('write') && firstAction.includes('a.txt'), '动作预览包含工具与路径')
-
-  const secondAction = runGuards(env, call('write', writeTwo))
-  const codeTwo = actionCodeIn(secondAction)
-  ok(codeTwo !== undefined && codeTwo !== codeOne, '换参数必须换码')
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${codeOne}`)
-  ok(actionCodeIn(runGuards(env, call('write', writeTwo))) !== undefined, '旧码确认后不能授权当前动作')
-
-  const freshCode = actionCodeIn(runGuards(env, call('write', writeTwo)))
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${freshCode}`)
-  eq(runGuards(env, call('write', writeTwo)), undefined, '真实用户确认后这一次同参数写放行')
-  const next = runGuards(env, call('write', writeTwo))
-  ok(typeof next === 'string' && actionCodeIn(next) !== undefined, '同一确认码不能授权第二次调用（哪怕参数相同）')
-  ok(runGuards(env, call('write', writeOne)).includes(CONFIRM_ACTION_PREFIX), '另一个动作必须重新确认')
+await test('人类来源判定只认真实 user 消息的 rpcId；合成 kind=user 通知不算人', () => {
+  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user', rpcId: 'rpc-1' } }), true)
+  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user' } }), false)
+  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user', rpcId: '  ' } }), false)
+  eq(isTrustedHumanMessage({ role: 'assistant', source: { kind: 'user', rpcId: 'rpc-1' } }), false)
+  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'user-question-reply', rpcId: 'rpc-1' } }), false)
+  eq(isTrustedHumanMessage({ role: 'user', source: { kind: 'project-docs', rpcId: 'rpc-1' } }), false)
+  eq(isTrustedHumanMessage(null), false)
 })
 
-await test('端到端：子 agent 的绑定确认码可由真实用户在父会话回复，只作用于签发它的子 agent', async () => {
-  const storeDir = path.join(tempStore, 'subagent-flow')
-  const env = mountHumanOnly(storeDir)
-  const subBlock = runGuards(env, call('write', { file_path: 'sub.txt', content: 'x' }, 'agent-sub'))
-  ok(subBlock.includes('子 agent') && subBlock.includes('父 agent'), '子 agent 的拦截文案说明要把码带回父 agent')
-  const code = bindingOptionCode(subBlock, '不建文档')
-  ok(code !== undefined)
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${code}`)
-  ok(runGuards(env, call('write', { file_path: 'sub.txt', content: 'x' }, 'agent-sub')).includes('已锁定'), '子 agent 收到绑定结果')
-  ok(runGuards(env, call('write', { file_path: 'main.txt', content: 'y' }, 'agent-main')).includes(CONFIRM_BINDING_PREFIX), '父 agent 自己的会话仍未绑定')
+await test('申请需要完整目标、计划和能力；原生选项固定三项，允许后只在所选时限与范围内生效', () => {
+  let clock = 1000
+  let codeSeq = 0
+  const gate = createHumanGate({ now: () => clock, taskTtlMs: 1000, longTtlMs: 5000, codeFor: () => `abc23${++codeSeq}` })
+  eq(gate.issueTask('a', { goal: '', plan: 'p', scopes: ['edit'] }), null)
+  eq(gate.issueTask('a', { goal: 'g', plan: '', scopes: ['edit'] }), null)
+  eq(gate.issueTask('a', { goal: 'g', plan: 'p', scopes: [] }), null)
+  const first = gate.issueTask('a', { goal: '修 bug', plan: '改文件再测试', scopes: ['files', 'commands', 'docs'] })
+  ok(first !== null)
+  eq(first.scopes.join(','), 'edit,shell,docs')
+  eq(gate.issueTask('a', { goal: '修 bug', plan: '改文件再测试', scopes: ['files', 'commands', 'docs'] }).code, first.code, '相同申请不刷新码')
+  const question = questionOf(first)
+  eq(question.options.map((option) => option.label).join('|'), TASK_OPTION_LABELS.join('|'))
+  ok(question.question.includes('目标：修 bug') && question.question.includes('改文件再测试'))
+  eq(gate.answerQuestion('a', '乱选').kind, 'none')
+  ok(gate.pendingTask('a') !== undefined)
+  const denied = gate.issueTask('a', { goal: '改计划', plan: '换范围', scopes: ['edit'] })
+  const deny = gate.answerQuestion('a', TASK_DENY)
+  eq(deny.kind, 'deny')
+  eq(gate.pendingTask('a'), undefined)
+  eq(gate.activeGrant('a'), undefined)
+  gate.issueTask('a', { goal: 'g', plan: 'p', scopes: ['edit'] })
+  const approved = gate.answerQuestion('a', TASK_GRANT_60)
+  eq(approved.kind, 'task')
+  eq(gate.activeGrant('a').scopes.join(','), 'edit')
+  eq(gate.activeGrant('a').expiresAt - clock, 5000)
+  clock += 4999
+  ok(gate.activeGrant('a') !== undefined)
+  clock += 1
+  eq(gate.activeGrant('a'), undefined, '60 分钟档在到期点失效')
+  gate.issueTask('a', { goal: 'g2', plan: 'p2', scopes: ['shell'] })
+  const short = gate.answerQuestion('a', TASK_GRANT_15)
+  eq(short.kind, 'task')
+  eq(gate.activeGrant('a').expiresAt - clock, 1000)
+  clock += 1000
+  eq(gate.activeGrant('a'), undefined, '15 分钟档在到期点失效')
+  ok(denied !== null && first.code !== denied.code, '不同申请会更新待确认内容')
+  eq(HUMAN_GATE_TTL_MS, 15 * 60 * 1000)
+  eq(HUMAN_LONG_TTL_MS, 60 * 60 * 1000)
 })
 
-await test('人类确认码观察器只认 role=user 且 source.kind=user，不消费助手文本和插件 notice', async () => {
-  const storeDir = path.join(tempStore, 'source-flow')
-  const env = mountHumanOnly(storeDir)
-  const block = runGuards(env, call('write', { file_path: 'a.txt', content: 'one' }))
-  const code = bindingOptionCode(block, '不建文档')
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${code}`, { kind: 'project-docs' }, 'user')
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${code}`, { kind: 'user' }, 'assistant')
-  ok(runGuards(env, call('write', { file_path: 'a.txt', content: 'one' })).includes(CONFIRM_BINDING_PREFIX))
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${code}`, { kind: 'user', rpcId: 'rpc-source-1' }, 'user')
-  ok(runGuards(env, call('write', { file_path: 'a.txt', content: 'one' })).includes('已锁定'))
+await test('聊天兜底：只有真实用户消息里的确认任务码能产生 15 分钟授权，且一次性', async () => {
+  const gate = createHumanGate({ now: () => 1000, codeFor: () => 'xyz789' })
+  gate.issueTask('a', { goal: 'g', plan: 'p', scopes: ['edit'] })
+  eq(gate.consumeUserMessage('确认任务 234567').kind, 'invalid')
+  eq(gate.activeGrant('a'), undefined)
+  eq(gate.consumeUserMessage(`${CONFIRM_TASK_PREFIX} xyz789`).kind, 'task')
+  ok(gate.activeGrant('a') !== undefined)
+  eq(gate.activeGrant('a').expiresAt - 1000, HUMAN_GATE_TTL_MS)
+  eq(gate.consumeUserMessage(`${CONFIRM_TASK_PREFIX} xyz789`).kind, 'invalid', '同一个码不能重复授权')
+
+  const env = mountHumanGate(path.join(tempStore, 'chat-fallback'))
+  const args = requestArgs()
+  const result = await env.toolMap.get('project_docs_write').execute(args)
+  const code = /([A-Z2-9]{6})/.exec(result.fallback_text)[1]
+  const write = call('write', { file_path: 'a.txt', content: 'one' })
+  ok(runGuards(env, write).includes('待人类确认'), '申请后等待用户回答，不重复发码')
+  for (const [source, role] of [
+    [{ kind: 'project-docs', rpcId: 'rpc-forged-1' }, 'user'],
+    [{ kind: 'assistant', rpcId: 'rpc-forged-2' }, 'user'],
+    [{ kind: 'user' }, 'user'],
+    [{ kind: 'user', rpcId: 'rpc-fake-role' }, 'assistant'],
+  ]) {
+    await humanSays(env, 'agent-main', `${CONFIRM_TASK_PREFIX} ${code}`, source, role)
+  }
+  ok(runGuards(env, write).includes('待人类确认'), '合成通知或助手文本不能授权')
+  await humanSays(env, 'agent-main', `${CONFIRM_TASK_PREFIX} ${code}`, { kind: 'user', rpcId: 'rpc-real-1' }, 'user')
+  eq(runGuards(env, write), undefined, '真实用户确认任务后，同范围内的写直接放行')
+  eq(runGuards(env, call('write', { file_path: 'b.txt', content: 'two' })), undefined, '授权是任务级而不是单次调用')
 })
 
-await test('人类确认门禁内部抛错时 fail-closed 拒绝本次调用，不把它交给后续门禁或放行', () => {
-  const env = mountHumanOnly(path.join(tempStore, 'fail-closed-flow'))
+await test('端到端：未授权写被拦住并引导申请；原生问答点选允许后按能力放行，越界调用继续拦截', async () => {
+  const env = mountHumanGate(path.join(tempStore, 'native-flow'))
+  const write = call('write', { file_path: 'a.txt', content: 'one' })
+  const firstBlock = runGuards(env, write)
+  ok(typeof firstBlock === 'string')
+  ok(firstBlock.includes('request_human_approval') && firstBlock.includes('ask_user_question'))
+  ok(firstBlock.includes('不需要复制确认码') && firstBlock.includes('15 分钟') && firstBlock.includes('不批准'))
+  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined)
+  eq(runGuards(env, call('project_docs', { action: 'status' })), undefined)
+
+  const args = requestArgs(['edit', 'shell', 'docs'])
+  eq(runGuards(env, call('project_docs_write', args)), undefined, '申请入口本身不需要授权')
+  const plan = await env.toolMap.get('project_docs_write').execute(args)
+  eq(plan.status, 'waiting_for_human')
+  eq(plan.questionPlan.questions.length, 1)
+  eq(plan.questionPlan.questions[0].options.map((option) => option.label).join('|'), TASK_OPTION_LABELS.join('|'))
+  const waiting = runGuards(env, write)
+  ok(waiting.includes('待人类确认') && waiting.includes('不要重复申请'))
+  ok(!waiting.includes('request_human_approval），'), '待确认时不应再次引导重复申请')
+
+  const questionExecution = await getUserAnswer(env, 'agent-main', plan.questionPlan.questions)
+  await answerWith(env, questionExecution, `用户已回答：\n已选择：${TASK_GRANT_15}`)
+  eq(runGuards(env, write), undefined, '用户允许后 edit 放行')
+  eq(runGuards(env, call('edit', { file_path: 'a.txt' })), undefined)
+  eq(runGuards(env, call('pwsh', { command: 'node -v' })), undefined)
+  eq(runGuards(env, call('project_docs_write', { action: 'write_doc', project: 'p', doc_name: 'X.md', content: 'x' })), undefined)
+  const coordinateBlock = runGuards(env, call('team_task_create', { subject: 'x', description: 'y' }))
+  ok(typeof coordinateBlock === 'string' && coordinateBlock.includes('还没有覆盖') && coordinateBlock.includes('coordinate'))
+  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined, '只读永远不受授权范围限制')
+
+  const other = runGuards(env, call('write', { file_path: 'b.txt', content: 'two' }, 'agent-other'))
+  ok(typeof other === 'string' && other.includes('request_human_approval'), '另一个会话不继承授权')
+})
+
+await test('不批准后不能执行，需重新发起申请；不批准标签不会产生任何能力', async () => {
+  const env = mountHumanGate(path.join(tempStore, 'deny-flow'))
+  const plan = await env.toolMap.get('project_docs_write').execute(requestArgs(['edit']))
+  const questionExecution = await getUserAnswer(env, 'agent-main', plan.questionPlan.questions)
+  await answerWith(env, questionExecution, `用户已回答：\n已选择：${TASK_DENY}`)
+  const write = call('write', { file_path: 'a.txt', content: 'one' })
+  const blocked = runGuards(env, write)
+  ok(typeof blocked === 'string' && blocked.includes('request_human_approval') && !blocked.includes('待人类确认'))
+  await answerWith(env, questionExecution, `已选择：${TASK_DENY}`)
+  ok(runGuards(env, write).includes('request_human_approval'))
+})
+
+await test('问答结果观察器只处理待确认的同一问题，不把普通问答或错误结果当授权', async () => {
+  const env = mountHumanGate(path.join(tempStore, 'observer-flow'))
+  const plan = await env.toolMap.get('project_docs_write').execute(requestArgs(['edit']))
+  const execution = await getUserAnswer(env, 'agent-main', plan.questionPlan.questions)
+  const write = call('write', { file_path: 'a.txt', content: 'one' })
+  await answerWith(env, { ...execution, arguments: { questions: [{ id: 'other', question: '今天吃什么' }] } }, `已选择：${TASK_GRANT_15}`)
+  ok(runGuards(env, write).includes('待人类确认'), '无关问题不能授权')
+  for (const handler of env.events.get('tools/result') || []) {
+    await handler(execution, { isError: true, content: [{ type: 'text', text: `已选择：${TASK_GRANT_15}` }] })
+  }
+  ok(runGuards(env, write).includes('待人类确认'), '错误结果不能授权')
+  await answerWith(env, execution, '还没有选择任何标签，只是一段说明')
+  ok(runGuards(env, write).includes('待人类确认'), '答案不包含任何选项时保持待确认')
+  await answerWith(env, execution, `已选择：${TASK_GRANT_15}`)
+  eq(runGuards(env, write), undefined)
+})
+
+await test('范围升级：只批准 edit 时命令被拒并说明缺什么；重新申请获批后可用，旧授权不扩建', async () => {
+  const env = mountHumanGate(path.join(tempStore, 'scope-flow'))
+  const firstPlan = await env.toolMap.get('project_docs_write').execute(requestArgs(['edit']))
+  await answerWith(env, await getUserAnswer(env, 'agent-main', firstPlan.questionPlan.questions), `已选择：${TASK_GRANT_15}`)
+  eq(runGuards(env, call('edit', { file_path: 'a.txt' })), undefined)
+  const shellBlock = runGuards(env, call('pwsh', { command: 'node -v' }))
+  ok(typeof shellBlock === 'string' && shellBlock.includes('还没有覆盖') && shellBlock.includes('shell'))
+  eq(runGuards(env, call('edit', { file_path: 'b.txt' })), undefined, '被拒的越界调用不会撤销已有 edit 授权')
+  const secondPlan = await env.toolMap.get('project_docs_write').execute({ ...requestArgs(['edit', 'shell']), goal: '在已有授权上增加命令执行' })
+  await answerWith(env, await getUserAnswer(env, 'agent-main', secondPlan.questionPlan.questions), `已选择：${TASK_GRANT_60}`)
+  eq(runGuards(env, call('pwsh', { command: 'node -v' })), undefined)
+  eq(runGuards(env, call('edit', { file_path: 'c.txt' })), undefined)
+})
+
+await test('PTC/嵌套调用：同一任务授权覆盖范围内嵌套调用，不按每次调用重新索码；外部会话不继承', async () => {
+  const env = mountHumanGate(path.join(tempStore, 'ptc-flow'))
+  const plan = await env.toolMap.get('project_docs_write').execute(requestArgs(['edit', 'shell', 'docs', 'coordinate']))
+  await answerWith(env, await getUserAnswer(env, 'agent-main', plan.questionPlan.questions), `已选择：${TASK_GRANT_60}`)
+  const program = { code: 'const r = await tools.write({ file_path: "a.txt", content: "one" }); return r', description: '通过 PTC 写文件' }
+  eq(runGuards(env, call('run_code', program)), undefined, 'run_code 由 shell 授权放行')
+  const child = (name, args) => ({
+    agent: { id: 'agent-main' },
+    name,
+    arguments: args,
+    ['token']: 'ptc-child',
+    callId: 'ptc-child-call',
+    parent: { ['token']: 'outer-token', host: true },
+  })
+  eq(runGuards(env, child('write', { file_path: 'a.txt', content: 'one' })), undefined)
+  eq(runGuards(env, child('write', { file_path: 'b.txt', content: 'two' })), undefined, '同一任务内多次写不再逐个确认')
+  eq(runGuards(env, child('project_docs_write', { action: 'write_doc', project: 'p', doc_name: 'X.md', content: 'x' })), undefined)
+  eq(runGuards(env, child('ask_user_question', { question: '顺便问一下' })), undefined, '问答本身是只读工具')
+  const other = runGuards(env, { ...child('write', { file_path: 'c.txt', content: 'x' }), agent: { id: 'agent-other' } })
+  ok(typeof other === 'string' && other.includes('request_human_approval'))
+})
+
+await test('人类授权门禁抛错时 fail-closed 拒绝本次调用，不把它交给后续门禁或放行', () => {
+  const env = mountHumanGate(path.join(tempStore, 'fail-closed-flow'))
   eq(typeof env.guards[0], 'function', 'human gate 应是第一个注册的工具门禁')
   const poisoned = { agent: { id: 'agent-main' }, name: 'write' }
   Object.defineProperty(poisoned, 'arguments', {
@@ -448,102 +429,57 @@ await test('人类确认门禁内部抛错时 fail-closed 拒绝本次调用，�
   ok(result.includes('fail-closed'), '拒绝文案应说明是 fail-closed')
 })
 
-await test('非只读工具的参数不是对象时拒绝而不是按空对象哈希放行', () => {
-  const env = mountHumanOnly(path.join(tempStore, 'args-shape-flow'))
+await test('非只读工具的参数不是对象时拒绝，不按空对象跳过范围判断', () => {
+  const env = mountHumanGate(path.join(tempStore, 'args-shape-flow'))
   const ambiguous = runGuards(env, {
     agent: { id: 'agent-main' },
     name: 'write',
     arguments: JSON.stringify({ file_path: 'a.txt', content: 'x' }),
   })
-  ok(typeof ambiguous === 'string' && ambiguous.includes('参数不是可核验的对象'), '字符串参数不能被伪装成空对象确认')
-  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined, '纯读不受参数形态检查影响')
+  ok(typeof ambiguous === 'string' && ambiguous.includes('参数不是对象'))
+  eq(runGuards(env, call('read', { file_path: 'a.txt' })), undefined)
 })
 
-await test('status 如实报告人类确认门禁是否成功安装；宿主缺少 tools.guard 时降级而不崩溃', async () => {
-  const normal = mountHumanOnly(path.join(tempStore, 'status-ok'))
-  const okStatus = await normal.toolMap.get('project_docs').execute({ action: 'status' })
-  eq(okStatus.human_gate.enabled, true)
-  eq(okStatus.human_gate.installed, true)
+await test('status 如实报告人类授权门禁安装状态；humanGate:false 时其他工具不受限', async () => {
+  const normal = mountHumanGate(path.join(tempStore, 'status-ok'))
+  const status = await normal.toolMap.get('project_docs').execute({ action: 'status' })
+  eq(status.human_gate.enabled, true)
+  eq(status.human_gate.installed, true)
+  eq(status.human_gate.pending_task, null)
+  eq(status.human_gate.active_grant, null)
 
-  const degraded = mountHumanOnly(path.join(tempStore, 'status-degraded'), (ctx) => {
-    ctx.tools.guard = undefined
+  // A fresh mount with tools.guard removed before effects run.
+  const unavailable = makeCtx(path.join(tempStore, 'status-degraded-2'))
+  unavailable.ctx.tools.guard = undefined
+  apply(unavailable.ctx, {
+    storeDir: path.join(tempStore, 'status-degraded-2'),
+    humanGate: true,
+    disciplineGuard: false,
+    supervisor: false,
+    requireDocsBeforeWrite: false,
+    timeoutGuard: false,
+    linkGuard: false,
+    circuitBreaker: false,
+    proofGate: false,
+    projectBinding: false,
+    planGate: false,
+    confirmationGate: false,
+    behaviourGuards: false,
+    mechanicalReminders: false,
+    askGuard: false,
+    repeatRead: false,
+    compilerFirst: false,
+    longCommand: false,
+    testIntegrityGate: false,
+    gateCards: false,
   })
-  const degradedStatus = await degraded.toolMap.get('project_docs').execute({ action: 'status' })
+  for (const fn of unavailable.effects) fn()
+  const degradedStatus = await unavailable.toolMap.get('project_docs').execute({ action: 'status' })
   eq(degradedStatus.human_gate.enabled, true)
   eq(degradedStatus.human_gate.installed, false, '缺少 tools.guard 时不能谎报已安装')
-})
 
-await test('PTC：绑定后只需确认外层 run_code 一次，子调用继承本次批准且不能再自签改绑', async () => {
-  const storeDir = path.join(tempStore, 'ptc-flow')
-  const env = mountHumanOnly(storeDir)
-  const root = path.join(tempStore, 'ptc-project-root')
-  const program = { code: 'const r = await tools.write({ file_path: "a.txt", content: "one" }); return r', description: '通过 PTC 写文件' }
-
-  const initial = runGuards(env, call('run_code', program))
-  ok(initial.includes(CONFIRM_BINDING_PREFIX), 'PTC 顶层 run_code 在未绑定时也必须先绑定')
-  const createChoice = bindingOptionCode(initial, '新建一个项目')
-  ok(createChoice !== undefined)
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${createChoice}`)
-
-  const createArgs = { action: 'create_project', id: 'project-a', title: '项目 A', root }
-  const createBlock = runGuards(env, call('project_docs_write', createArgs))
-  const createCode = actionCodeIn(createBlock)
-  ok(createCode !== undefined)
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${createCode}`)
-  eq(runGuards(env, call('project_docs_write', createArgs)), undefined)
-  await env.toolMap.get('project_docs_write').execute(createArgs)
-
-  const outerBlock = runGuards(env, call('run_code', program))
-  const outerCode = actionCodeIn(outerBlock)
-  ok(outerCode !== undefined, '绑定后 run_code 只签发一次外层动作码')
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${outerCode}`)
-
-  const approvedRun = { agent: { id: 'agent-main' }, name: 'run_code', arguments: program, ['token']: 'ptc-token-1', callId: 'ptc-call-1' }
-  eq(runGuards(env, approvedRun), undefined, '人类确认后同一段代码执行一次')
-  const child = (name, args, token, parentToken = 'ptc-token-1') => ({ agent: { id: 'agent-main' }, name, arguments: args, ['token']: token, callId: `ptc-${token}`, parent: { ['token']: parentToken, host: true } })
-
-  eq(runGuards(env, child('write', { file_path: 'a.txt', content: 'one' }, 'ptc-child-1')), undefined, '已批准程序发起的嵌套写调用继承人类确认')
-  eq(runGuards(env, child('write', { file_path: 'b.txt', content: 'two' }, 'ptc-child-2')), undefined, '同一程序内参数不同的嵌套调用也属于本次已确认程序，不再单独要码')
-
-  const nestedAsk = runGuards(env, child('ask_user_question', { question: '请再确认' }, 'ptc-child-ask'))
-  ok(typeof nestedAsk === 'string' && nestedAsk.includes('ask_user_question') && actionCodeIn(nestedAsk) === undefined, '嵌套调用也不能用 ask_user_question 索取确认码')
-
-  const nestedRebind = runGuards(env, child('project_docs_write', { action: 'bind_project', project: 'project-b' }, 'ptc-child-rebind'))
-  ok(typeof nestedRebind === 'string' && nestedRebind.includes('已锁定'), '外层批准不能解除项目绑定锁')
-  const nestedOther = runGuards(env, child('project_docs_write', { action: 'write_doc', project: 'project-b', doc_name: 'X.md', content: 'x' }, 'ptc-child-other'))
-  ok(typeof nestedOther === 'string' && nestedOther.includes('已锁定'), '外层批准不能写绑定之外的项目')
-  const nestedCreate = runGuards(env, child('project_docs_write', { action: 'create_project', id: 'project-b', title: 'B', root: path.join(tempStore, 'ptc-other-root') }, 'ptc-child-create'))
-  ok(typeof nestedCreate === 'string' && nestedCreate.includes('已锁定'), '外层批准不能借嵌套调用偷换或新建绑定')
-
-  const stranger = runGuards(env, child('write', { file_path: 'c.txt', content: 'x' }, 'ptc-child-stranger', 'not-approved-token'))
-  ok(typeof stranger === 'string' && actionCodeIn(stranger) !== undefined, '没有已批准外层 token 的嵌套调用需自己确认')
-
-  const again = runGuards(env, { agent: { id: 'agent-main' }, name: 'run_code', arguments: program, ['token']: 'ptc-token-2', callId: 'ptc-call-2' })
-  const againCode = actionCodeIn(again)
-  ok(typeof again === 'string' && againCode !== undefined, '已批准的外层 run_code 同样只放行一次')
-  ok(outerBlock.includes('嵌套') && outerBlock.includes('本次运行'), '确认文案说明批准覆盖本次运行中的嵌套调用')
-  await humanSays(env, 'agent-main', `${CONFIRM_ACTION_PREFIX} ${againCode}`)
-  const reworded = { agent: { id: 'agent-main' }, name: 'run_code', arguments: { ...program, description: '同一段代码换一种描述' }, ['token']: 'ptc-token-2', callId: 'ptc-call-2-retry' }
-  eq(runGuards(env, reworded), undefined, '人类确认后同一段代码执行一次（描述变化不影响执行指纹）')
-
-  for (const handler of env.events.get('tools/result') || []) {
-    await handler(approvedRun, { isError: false, content: [{ type: 'text', text: 'done' }] })
-    await handler(reworded, { isError: false, content: [{ type: 'text', text: 'done' }] })
-  }
-  const late = runGuards(env, child('write', { file_path: 'd.txt', content: 'late' }, 'ptc-child-late'))
-  ok(typeof late === 'string' && actionCodeIn(late) !== undefined, '外层执行结束后同一 token 的嵌套调用不再继承')
-})
-
-await test('PTC：外层未批准时嵌套调用不能提前继承', async () => {
-  const env = mountHumanOnly(path.join(tempStore, 'ptc-unapproved'))
-  const first = runGuards(env, call('write', { file_path: 'a.txt', content: 'one' }))
-  const noneCode = bindingOptionCode(first, '不建文档')
-  await humanSays(env, 'agent-main', `${CONFIRM_BINDING_PREFIX} ${noneCode}`)
-  const child = { agent: { id: 'agent-main' }, name: 'write', arguments: { file_path: 'a.txt', content: 'one' }, ['token']: 'child-only', callId: 'child-call', parent: { ['token']: 'never-approved', host: true } }
-  const blocked = runGuards(env, child)
-  ok(typeof blocked === 'string' && blocked.includes('已锁定'), '未批准的外层 token 不能解锁嵌套调用')
-  const ask = runGuards(env, { agent: { id: 'agent-main' }, name: 'ask_user_question', arguments: { question: '确认？' }, ['token']: 'child-ask', callId: 'child-ask-call', parent: { ['token']: 'never-approved', host: true } })
-  ok(typeof ask === 'string' && ask.includes('ask_user_question'), '任何情况下嵌套 ask_user_question 都不继承或发码')
+  const off = mountHumanGate(path.join(tempStore, 'off-flow'), { humanGate: false })
+  eq(runGuards(off, call('write', { file_path: 'a.txt', content: 'x' })), undefined)
 })
 
 fs.rmSync(tempStore, { recursive: true, force: true })

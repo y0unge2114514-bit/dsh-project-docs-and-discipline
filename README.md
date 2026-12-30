@@ -204,16 +204,15 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 
 `behaviourGuards: false` 一次关掉行为门禁总开关；单项也有开关。断路器按 Agent × 规则 × 目标分桶，写 `trace_report` 只清该桶，别的文件 / 规则失败互不牵连。
 
-#### 人类确认码门禁（`humanGate`，默认开，不建议在生产关闭）
+#### 人类任务授权门禁（`humanGate`，默认开）
 
-旧确认机制信任助手写的「用户已同意」、插件通知或过期的确认记录，agent 可以自写 `SCOPE.md`、改绑定的项目，甚至用 `pwsh` / `run_code` 绕过写文件门禁。`humanGate` 把这些入口改成**由宿主盖章的人类消息**才能推进：
+`humanGate` 把非只读工具调用交给人类**按任务、按能力**授权，取代旧版逐次确认码/逐次绑定（后者在 26.12.28–26.12.29 试用后因可用性过差撤回）：
 
 1. **只认真实用户消息。** 宿主把真人输入记录为 `role: "user"` 且 `source.kind === "user"` 并带宿主签发的 `rpcId`。插件自身注入的通知、`ask_user_question` 选项回传、助手文本与工具参数即使写着「用户已同意」也一律不算。
-2. **首次非只读调用即绑定归属。** 先发一个选项码（已有项目候选、新建项目、不建文档），由用户在下一条聊天消息里整行回复 `确认绑定 <6位码>` 或 `确认不建文档 <6位码>`。绑定记录带当前 Host 实例的 `gateId` 和 `userConfirmed: true`；旧版本写入的、agent 自己写的、以及 DSH 重启前的绑定全部作废。之后只允许写这个项目；改绑或先选了「不建文档」仍要写，只会被拒绝。
-3. **每次顶层非只读工具单独确认。** 插件根据**工具名 + 完整参数的规范化 JSON** 算指纹（`run_code` 只忽略展示用的 `description`，`code` 等执行参数全部参与指纹），签发仅对该次调用有效的 6 位码，并把完整参数（不截断）展示给用户。用户回复 `确认操作 <6位码>` 后，只放行参数指纹完全相同的那一次执行；同一码不能复用，换参数立即作废旧码。确认前 agent 只能调用只读白名单工具（`read` / `grep` / `glob` 等）或向用户说明情况。
-   - **程序化工具入口的嵌套调用：** 用户批准外层 `run_code`（程序化工具调用）后，该次执行令牌只对**同一 agent** 的嵌套工具调用继承，且在外层 `tools/result` 返回时立即吊销；否则 PTC 程序内每一步都要重新向用户索码，真实运行会死锁。新建项目、改绑、跨项目目标校验与未知工具仍先于继承判定，不会因为外层获准而被穿透。
-4. **确认码只存在内存。** 挑战码有效期 10 分钟，已批准指纹与继承令牌需在 2 分钟内有效；`status.human_gate` 报告开关、是否安装成功与当前待确认数量（不泄露码）。插件或 DSH 重启后重新走绑定与逐次确认。
-5. **默认拒绝未知工具。** 只有显式列举的只读工具与 `project_docs` / `kb` 的只读 action 免确认；其余（包括 `pwsh`、`run_code`、`write`、`edit`、`ask_user_question`）都要人类确认码（`run_code` 内嵌子调用按上条继承外层已批准令牌），因此不能用一个通用代码工具绕过文件写门禁。`humanGate: false` 仅保留给隔离单测和回退；`describeFeatures` / `status` 会如实显示开关。
+2. **先申请，再由人类选择时长。** 未授权时先调用 `project_docs_write → request_human_approval`，说明目标、计划和所需能力。插件用原生 `ask_user_question` 给出三个固定选项：`允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`；选项通过宿主问答结果回传，不需要用户手动输入确认码。若用户直接在聊天里回复 `确认任务 <6位码>`（或 `授权 <6位码>`）也可作为 15 分钟兜底。
+3. **按能力授权，不是按工具逐个批准。** 能力分为 `edit`（改文件）、`shell`（跑命令，含 `pwsh`/`run_code`）、`docs`（写项目文档库）与 `coordinate`（子任务、消息、Team 任务、Timeline 改动）。获批后，同一 agent 在时限内调用已授权能力范围内的工具无需再次询问；越界能力会被拒绝并提示缺哪一项，需重新申请。授权只存在内存，DSH 重启即失效；项目归属、认领、风险等其他门禁继续独立生效。
+4. **只读与上下文工具免授权。** 显式列举的只读工具（`read`、`grep`、`glob` 等）、`project_docs` / `kb` 的只读 action、上下文管理工具（`compress` / `decompress` / `acp_*` 等）和问答工具不触发授权门禁；`request_human_approval` 本身也不需要预先授权。未知工具有默认拒绝的 fail-closed 策略。
+5. **status 如实报告。** `status.human_gate` 报告开关、guard 是否安装成功、待人类确认的问题与当前有效授权（不泄露内部细节）；`humanGate: false` 仅用于单测或回退，`describeFeatures` / `status` 会显示真实开关。逐次确认、外层 `run_code` 令牌继承与首用绑定已由本机制取代。
 
 **保证边界（必须知道）**：这是对「按提示调用工具的 agent」的约束，不是操作系统级安全沙箱。宿主若未提供 `tools.guard` 或注册抛错，插件会把 `human_gate.installed` 标为 `false` 并在 `status.host_compat` 留诊断，但无法阻止其他宿主工具；有宿主写权限的恶意代码仍可修改插件/配置。需要对抗这类攻击时，应由 DSH 宿主与操作系统访问控制隔离。尚未完成真实 Host 重启验收时，也只能宣称 Node 层契约测试通过。
 
@@ -324,7 +323,7 @@ npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.29`（门禁卡改由人类启停，构建 `20261229-1`）继续沿用该 CalVer 政策；被撤回的 `26.12.28` 已作为同日历史基线归档，其缺陷与修复见 [docs/RELEASE-26.12.28-hotfix.1.md](docs/RELEASE-26.12.28-hotfix.1.md)，本版说明见 [docs/RELEASE-26.12.29.md](docs/RELEASE-26.12.29.md)。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.30`（人类任务级授权取代逐次确认码，构建 `20261230-1`）；`26.12.28-hotfix.1` 与 `26.12.29` 已因逐次确认不可用而撤回（源码历史标签保留，GitHub Release 删除），本版说明见 [docs/RELEASE-26.12.30.md](docs/RELEASE-26.12.30.md)。
 
 ## 常见坑
 

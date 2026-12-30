@@ -470,14 +470,10 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 4. 修 `lib/index.js` 计划门禁在「用户确认仍在有效期」时调用 `noteGate` 抛 `ReferenceError` 的回归（`silentStates` / `noteGate` 必须在 `supervisorOn` 之外声明）；新增 `test-workflow.mjs` 场景覆盖有效确认与过期确认两条路径。单测需模拟「apply 后才创建的 agent」，因为已存在的活 Agent 会被计划门禁按设计豁免。
 5. 版本仍遵循 CalVer `YY.MM.DD` + 同日 `-hotfix.N`；本次 `26.12.26-hotfix.2` 对应构建 `20261226-3`。
 
-### 0.34 人类确认码：自签同意不是同意（26.12.28）
+### 0.34 逐次人类确认码（26.12.28，已撤回）
 
-1. 「用户已同意」「可以用 pwsh 测试」「我已确认项目」这类 **agent 自己写出的文字、工具参数、选项回传、插件通知** 都不算人类确认。只有宿主标记 `role: "user"`、`source.kind === "user"` 且带非空 `rpcId` 的真实用户输入才能消费确认码；同一 `rpcId` 只消费一次。真实统一来源见 `lib/human-gate.js` 的 `consumeUserMessage`，`rpcId` 由 DSH 会话控制器在 Web 用户发送时签发。
-2. 插件层的 `humanGate` 默认开启（仅单测/回退可显式 `humanGate: false`）。唯一免确认清单是 `READ_ONLY_TOOL_NAMES` 加 `project_docs` / `kb` 的只读 action；未知工具和新工具一律先拦。确认不可被 `pwsh`、`run_code`、`ask_user_question` 或任何其它非白名单工具代答。
-3. 首次非只读调用前先由用户回复 `确认绑定 <6位码>` / `确认不建文档 <6位码>`；之后每次非只读调用按「工具名 + 完整参数的规范化 JSON」生成新码，用户回复 `确认操作 <6位码>`。展示参数不截断；旧码在下一个挑战或批准后作废；绑定记录带进程 `gateId`，重启、改项目或改参数都须重新确认。拒绝优先于求确认：已绑定项目外目标或已选不建文档后的写请求立即拒绝。
-4. `status.human_gate` 必须能区分「开启且 guard 已安装」与「降级未安装」；`installed: false` 时不得宣称人类确认码在保护会话。`describeFeatures` 显示真实开关。该门禁是宿主工具链上的约束，不是 OS 沙箱；同等文件权限的恶意代码仍可改插件或配置。
-5. 程序化工具（PTC）外层执行获人类批准后，只对同一 agent 的嵌套工具调用继承该执行令牌，`tools/result` 返回即吊销；否则 PTC 内每调用一个工具就重新索码，真实运行会死锁。继承判定放在绑定、改绑、新建项目和跨项目目标校验之后；参数指纹对 `run_code` 只忽略展示用 `description`，不忽略执行参数。`test/test-human-gate.mjs` 覆盖真用户名、PTC 嵌套继承、外层结束吊销、跨项目/改绑/换参拒绝。
-6. 写路径风险识别按路径形态而非任意 `\` / `/` 片段：`curl` 的 MIME 类型、正则字面量、中文里的斜线不再算写目标；`node -e` 只提取写入类 API 的目标参数，读路径不算，但保留真实写入的 hard 风险与只读命令放行。
+1. 26.12.28 曾把「只认真实用户消息」与逐次确认码合并：首次非只读调用前要绑定项目，之后每次按「工具名 + 完整参数指纹」签发 6 位码，外层 `run_code` 批准后仅对同次嵌套调用继承令牌。该机制已在 26.12.30 由 §0.36 任务级授权取代，关联的 `v26.12.28-hotfix.1`、`v26.12.29` GitHub Release 已撤回（源码 tag 保留）。
+2. 仍然有效的原则：agent 自己写的「用户已同意」、工具参数、插件通知与旧的持久授权都不算人类授权；只有宿主标记的真实用户选择或消息才能授予权限。写路径风险识别继续按路径形态判断（`curl` 的 MIME、正则字面量、中文斜线不算写目标；`node -e` 只提取写入类 API 的目标），保留真实写入的 hard 风险与只读命令放行。
 
 ### 0.35 门禁卡只能由人类启用或删除（26.12.29）
 
@@ -486,7 +482,13 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 3. 运行时卡片命中时按卡片自身 message 拦截（同一张卡对同一 agent 最多 2 次），并注明这是人类规则、请人类去项目文档面板的「门禁卡」页面处理；agent 不得以改 `gates.json` 或门禁源码的方式绕过。这个约束与 `humanGate` 一样是流程边界，不是 OS 安全沙箱。
 4. 回归：`test/test-gate-cards.mjs` 7 项锁定 agent 草案与不可覆盖/删除；`test/test-host-compat-mount.mjs` 15 项用真实路由处理人类启用、列表与删除，并断言 agent 不能代替人类；`test/test-gate-cards-client.mjs` 7 项验证列表、启用、新建、版本命名编辑以及删除确认/取消的真实状态迁移。全量 `npm test` 67 个测试文件，`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1`。
 
-判据：「约束不能由被约束的 agent 自行改写；agent 可提议停用草案，只有人类能启用或删除。」
+### 0.36 任务级人工授权取代逐次确认码（26.12.30）
+
+1. 逐次确认码被撤回：每次工具调用都要求用户 10 分钟内复制新码，在真实运行中大量过期、打断任务，连 `compress` 也被索码。新模型是**一次说明任务、人类授予限时能力**：未授权时 agent 先调用 `project_docs_write → request_human_approval`，提交目标、计划、所需能力；插件用原生 `ask_user_question` 给出固定三项 `允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`，由宿主问答回传人类选择。用户若直接在聊天回复 `确认任务 <6位码>`（或 `授权 <6位码>`）则作为 15 分钟兜底。
+2. 授权按能力而非逐个工具：`edit`（改文件）、`shell`（执行命令，含 `pwsh` 与 `run_code`）、`docs`（写项目文档库）、`coordinate`（消息、子任务、Team 任务、Timeline 改动）。审批范围由工具风险决定；同一 agent 在有效期内执行已授权能力的调用不再询问，覆盖之外的能力仍拒绝并说明缺项；可再次申请但不会自动扩大既有授权。授权只存在内存、最大 60 分钟，重启失效；`status.human_gate` 如实报告 enabled/installed/待确认/有效授权；`humanGate: false` 仅用于测试或回退。`compress`、`decompress` 等上下文工具属于只读白名单，不触发授权。
+3. 人工授权的真实来源与项目归属、认领、风险、断路器、门禁卡等独立门禁不互相取代；未知工具仍默认拒绝。流程约束不是 OS 沙箱。回归：`test/test-human-gate.mjs` 覆盖只认真实宿主问答、三选项、15/60 分钟 TTL、按能力授予与越界拒绝、PTC 嵌套继承、聊天码兜底与过期；`test/test-gate-cards.mjs` 8 项、`test/test-host-compat-mount.mjs` 45 项。
+
+判据：「约束不能由被约束的 agent 自行改写；agent 可提议停用草案，只有人类能启用或删除。」「非只读操作先由 agent 说明任务，再由人类按能力授予限时授权；授权只来自宿主记录的真实选择。」
 
 ## 版本记录
 
@@ -531,3 +533,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-26 | v5.1 | 新增 §0.33 质量门与对外表述（`26.12.26-hotfix.2`）：README/package 改为「流程可审计」「机械辅助」，补安全模型与跨平台范围；引入 ESLint 10（`npm run lint` 纳入 CI 与 prepublishOnly）；修计划门禁有效确认时 `noteGate` 的 `ReferenceError` 并补回归；版本 `26.12.26-hotfix.2`，构建 `20261226-3` | 用户反馈与审计：不应把启发式门禁说成可验证正确性；缺少公开 CI 与静态检查；确认复用路径存在未测试的运行时回归 |
 | 2026-12-28 | v5.2 | 新增 §0.34 人类确认码（`26.12.28`）：`lib/human-gate.js` 只认宿主标记的真实用户消息（`source.kind === "user"` + `rpcId`）；`humanGate` 默认开，非只读白名单之外首调先绑定项目、逐次按工具名和完整参数指纹签发 6 位一次性确认码；旧自写绑定和旧进程绑定失效；`status.human_gate` 报告是否安装；`describeFeatures`、README 安全边界与发布说明同步；`test/test-human-gate.mjs` 扩展为 15 项并覆盖 PTC 嵌套继承与外层结束吊销；`lib/risk-policy.js` 过滤 MIME、正则与中文斜线并只按 `node -e` 写入 API 提取目标，`test-risk-policy.mjs` 17 项；构建 `20261228-1` | 用户实测 agent 写「用户已同意」即可骗过计划门禁、用 `pwsh`/`run_code` 绕过文件门禁、可自认项目并改绑；要求「尽可能麻烦人类用户」以免浪费；首次发布因 PTC 嵌套调用死锁撤回，修复继承并复测 |
 | 2026-12-29 | v5.3 | 新增 §0.35 门禁卡人类掌控（`26.12.29`）：agent 的 `save_gate_card` 只写停用草案且不可覆盖，`remove_gate_card` 恒拒；人类在项目详情页「门禁卡」子页面新增、编辑、启停、删除；人类路由校验同源面板头，命中提示指向人类入口；新增 `test-gate-cards-client.mjs` 7 项、门禁卡与挂载测试更新，全量 67 个测试文件；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1` | 用户指出 agent 能自行写门禁卡等于绕过门禁；要求门禁卡只能由人类掌控 |
+| 2026-12-30 | v5.4 | 新增 §0.36 任务级人工授权（`26.12.30`）：`lib/human-gate.js` 改为 `request_human_approval` + 原生 `ask_user_question` 三选项（15/60 分钟/拒绝），按 `edit`/`shell`/`docs`/`coordinate` 能力授权、只存内存并按宿主真实回答校验；`compress`/`decompress` 回归只读白名单；`test/test-human-gate.mjs` 12 项、门禁卡测试 8 项；撤回 `v26.12.28-hotfix.1`、`v26.12.29` 的 GitHub Release（tag 保留）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261230-1` | 用户实测逐次确认码太难用，明确要求改为任务级人工授权并关闭 `humanGate` 直至新版可用 |

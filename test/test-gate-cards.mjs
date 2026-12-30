@@ -8,6 +8,7 @@ import {
   evaluateGateCards,
   evaluateVersionNamingCards,
   gateCardBlockMessage,
+  gateCardsListNote,
   gateContextFromTool,
   gatesFile,
   loadGateCards,
@@ -100,6 +101,19 @@ await test('version-naming 卡片走命名校验，失败时带逐项原因', ()
     clientBuild: '20261225-3',
   })
   assert.equal(good.ok, true)
+})
+
+await test('空列表提示不暗示 agent 能自行添加生效卡；说明需人类在面板启用、修改或删除', () => {
+  const empty = gateCardsListNote(0)
+  assert.match(empty, /还没有门禁卡片/)
+  assert.match(empty, /停用草案/)
+  assert.match(empty, /不会拦截/)
+  assert.match(empty, /人类/)
+  assert.match(empty, /启用、修改或删除/)
+  assert.doesNotMatch(empty, /save_gate_card 添加/)
+  const nonempty = gateCardsListNote(1)
+  assert.match(nonempty, /version-naming/)
+  assert.match(nonempty, /工具调用前拦截/)
 })
 
 await test('保存、读取、同步读取、更新与删除卡片', async () => {
