@@ -472,7 +472,7 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 ### 0.34 逐次人类确认码（26.12.28，已撤回）
 
-1. 26.12.28 曾把「只认真实用户消息」与逐次确认码合并：首次非只读调用前要绑定项目，之后每次按「工具名 + 完整参数指纹」签发 6 位码，外层 `run_code` 批准后仅对同次嵌套调用继承令牌。该机制已在 26.12.30 由 §0.36 任务级授权取代，关联的 `v26.12.28-hotfix.1`、`v26.12.29` GitHub Release 已撤回（源码 tag 保留）。
+1. 26.12.28 曾把「只认真实用户消息」与逐次确认码合并：首次非只读调用前要绑定项目，之后每次按「工具名 + 完整参数指纹」签发 6 位码，外层 `run_code` 批准后仅对同次嵌套调用继承令牌。该机制已在 26.12.30 由 §0.36 任务级授权取代，关联的 `v26.12.28-hotfix.1`、`v26.12.29` GitHub Release 已撤回（对应 tag 亦已删除）。
 2. 仍然有效的原则：agent 自己写的「用户已同意」、工具参数、插件通知与旧的持久授权都不算人类授权；只有宿主标记的真实用户选择或消息才能授予权限。写路径风险识别继续按路径形态判断（`curl` 的 MIME、正则字面量、中文斜线不算写目标；`node -e` 只提取写入类 API 的目标），保留真实写入的 hard 风险与只读命令放行。
 
 ### 0.35 门禁卡只能由人类启用或删除（26.12.29）
@@ -533,4 +533,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-26 | v5.1 | 新增 §0.33 质量门与对外表述（`26.12.26-hotfix.2`）：README/package 改为「流程可审计」「机械辅助」，补安全模型与跨平台范围；引入 ESLint 10（`npm run lint` 纳入 CI 与 prepublishOnly）；修计划门禁有效确认时 `noteGate` 的 `ReferenceError` 并补回归；版本 `26.12.26-hotfix.2`，构建 `20261226-3` | 用户反馈与审计：不应把启发式门禁说成可验证正确性；缺少公开 CI 与静态检查；确认复用路径存在未测试的运行时回归 |
 | 2026-12-28 | v5.2 | 新增 §0.34 人类确认码（`26.12.28`）：`lib/human-gate.js` 只认宿主标记的真实用户消息（`source.kind === "user"` + `rpcId`）；`humanGate` 默认开，非只读白名单之外首调先绑定项目、逐次按工具名和完整参数指纹签发 6 位一次性确认码；旧自写绑定和旧进程绑定失效；`status.human_gate` 报告是否安装；`describeFeatures`、README 安全边界与发布说明同步；`test/test-human-gate.mjs` 扩展为 15 项并覆盖 PTC 嵌套继承与外层结束吊销；`lib/risk-policy.js` 过滤 MIME、正则与中文斜线并只按 `node -e` 写入 API 提取目标，`test-risk-policy.mjs` 17 项；构建 `20261228-1` | 用户实测 agent 写「用户已同意」即可骗过计划门禁、用 `pwsh`/`run_code` 绕过文件门禁、可自认项目并改绑；要求「尽可能麻烦人类用户」以免浪费；首次发布因 PTC 嵌套调用死锁撤回，修复继承并复测 |
 | 2026-12-29 | v5.3 | 新增 §0.35 门禁卡人类掌控（`26.12.29`）：agent 的 `save_gate_card` 只写停用草案且不可覆盖，`remove_gate_card` 恒拒；人类在项目详情页「门禁卡」子页面新增、编辑、启停、删除；人类路由校验同源面板头，命中提示指向人类入口；新增 `test-gate-cards-client.mjs` 7 项、门禁卡与挂载测试更新，全量 67 个测试文件；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1` | 用户指出 agent 能自行写门禁卡等于绕过门禁；要求门禁卡只能由人类掌控 |
-| 2026-12-30 | v5.4 | 新增 §0.36 任务级人工授权（`26.12.30`）：`lib/human-gate.js` 改为 `request_human_approval` + 原生 `ask_user_question` 三选项（15/60 分钟/拒绝），按 `edit`/`shell`/`docs`/`coordinate` 能力授权、只存内存并按宿主真实回答校验；`compress`/`decompress` 回归只读白名单；`test/test-human-gate.mjs` 12 项、门禁卡测试 8 项；撤回 `v26.12.28-hotfix.1`、`v26.12.29` 的 GitHub Release（tag 保留）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261230-1` | 用户实测逐次确认码太难用，明确要求改为任务级人工授权并关闭 `humanGate` 直至新版可用 |
+| 2026-12-30 | v5.4 | 新增 §0.36 任务级人工授权（`26.12.30`）：`lib/human-gate.js` 改为 `request_human_approval` + 原生 `ask_user_question` 三选项（15/60 分钟/拒绝），按 `edit`/`shell`/`docs`/`coordinate` 能力授权、只存内存并按宿主真实回答校验；`compress`/`decompress` 回归只读白名单；`test/test-human-gate.mjs` 12 项、门禁卡测试 8 项；撤回 `v26.12.28-hotfix.1`、`v26.12.29` 的 GitHub Release（对应 tag 亦已删除）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261230-1` | 用户实测逐次确认码太难用，明确要求改为任务级人工授权并关闭 `humanGate` 直至新版可用 |
