@@ -323,7 +323,7 @@ npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.30`（人类任务级授权取代逐次确认码，构建 `20261230-1`）；`26.12.28-hotfix.1` 与 `26.12.29` 已因逐次确认不可用而撤回（GitHub Release 与对应 tag 均已删除，确保不会被当作推荐版本安装），本版说明见 [docs/RELEASE-26.12.30.md](docs/RELEASE-26.12.30.md)。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.30-hotfix.1`（人类任务级授权 + 会话顶部「项目」页：本会话所属项目、在用门禁卡、生效授权与挂起操作申请；构建 `20261230-2`）。挂起申请保留 24 小时，不随 15/60 分钟授权档过期；侧栏门禁卡入口已移出。`26.12.28-hotfix.1` 与 `26.12.29` 已因逐次确认不可用而撤回（GitHub Release 与对应 tag 均已删除，确保不会被当作推荐版本安装），本版说明见 [docs/RELEASE-26.12.30-hotfix.1.md](docs/RELEASE-26.12.30-hotfix.1.md)。
 
 ## 常见坑
 

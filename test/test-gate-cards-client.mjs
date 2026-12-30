@@ -413,10 +413,12 @@ await test('删除：取消确认不发请求，确认后才 POST 人类删除�
   assert.ok(textOf(confirmed.runtime.view).includes('gatecards.empty'))
 })
 
-await test('Project Panel 挂上「门禁卡」标签并渲染 GateCardsTab', async () => {
-  assert.match(source, /\['gatecards', t\('tab\.gatecards'\), null\]/)
-  assert.match(source, /tab === 'gatecards'[\s\S]{0,300}h\(GateCardsTab, \{/)
-  assert.match(source, /count === null \? null : h\('span', \{ className: 'pd-tab-count' \}/)
+await test('侧栏不再挂「门禁卡」标签，改为注册会话顶部项目视图', async () => {
+  assert.doesNotMatch(source, /\['gatecards', t\('tab\.gatecards'\), null\]/)
+  assert.doesNotMatch(source, /tab === 'gatecards'/)
+  assert.match(source, /ctx\.slots\.inject\('conversation\.view'/)
+  assert.match(source, /label: \(\) => t\('view\.project'\)/)
+  assert.match(source, /function SessionProjectView\(\{ t, sessionId \}\)/)
 })
 
 globalThis.fetch = originalFetch

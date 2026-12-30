@@ -15,6 +15,7 @@ import {
   CONFIRM_TASK_PREFIX,
   HUMAN_GATE_TTL_MS,
   HUMAN_LONG_TTL_MS,
+  HUMAN_PENDING_TTL_MS,
   TASK_DENY,
   TASK_GRANT_15,
   TASK_GRANT_60,
@@ -283,6 +284,19 @@ await test('申请需要完整目标、计划和能力；原生选项固定三�
   ok(denied !== null && first.code !== denied.code, '不同申请会更新待确认内容')
   eq(HUMAN_GATE_TTL_MS, 15 * 60 * 1000)
   eq(HUMAN_LONG_TTL_MS, 60 * 60 * 1000)
+})
+
+await test('挂起的操作申请不随授权档过期；回答后从回答时刻起计时', () => {
+  let clock = 1000
+  const gate = createHumanGate({ now: () => clock, taskTtlMs: 1000, longTtlMs: 5000, codeFor: () => 'pend23' })
+  const pending = gate.issueTask('a', { goal: 'g', plan: 'p', scopes: ['edit'] })
+  eq(pending.expiresAt - clock, HUMAN_PENDING_TTL_MS)
+  eq(HUMAN_PENDING_TTL_MS, 24 * 60 * 60 * 1000)
+  clock += 20 * 60 * 1000
+  ok(gate.pendingTask('a') !== undefined, '20 分钟后原 15 分钟档已过，但申请仍应在')
+  const approved = gate.answerQuestion('a', TASK_GRANT_15)
+  eq(approved.kind, 'task')
+  eq(gate.activeGrant('a').expiresAt - clock, 1000, '授权从人类回答的时刻开始算')
 })
 
 await test('聊天兜底：只有真实用户消息里的确认任务码能产生 15 分钟授权，且一次性', async () => {
