@@ -211,7 +211,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 1. **只认真实用户消息。** 宿主把真人输入记录为 `role: "user"` 且 `source.kind === "user"` 并带宿主签发的 `rpcId`。插件自身注入的通知、`ask_user_question` 选项回传、助手文本与工具参数即使写着「用户已同意」也一律不算。
 2. **先申请，再由人类选择时长。** 未授权时先调用 `project_docs_write → request_human_approval`，说明目标、计划和所需能力。插件用原生 `ask_user_question` 给出三个固定选项：`允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`；选项通过宿主问答结果回传，不需要用户手动输入确认码。若用户直接在聊天里回复 `确认任务 <6位码>`（或 `授权 <6位码>`）也可作为 15 分钟兜底。
 3. **按能力授权，不是按工具逐个批准。** 能力分为 `edit`（改文件）、`shell`（跑命令，含 `pwsh`/`run_code`）、`docs`（写项目文档库）与 `coordinate`（子任务、消息、Team 任务、Timeline 改动）。获批后，同一 agent 在时限内调用已授权能力范围内的工具无需再次询问；越界能力会被拒绝并提示缺哪一项，需重新申请。授权只存在内存，DSH 重启即失效；项目归属、认领、风险等其他门禁继续独立生效。
-4. **只读与上下文工具免授权。** 显式列举的只读工具（`read`、`grep`、`glob` 等）、`project_docs` / `kb` 的只读 action、上下文管理工具（`compress` / `decompress` / `acp_*` 等）和问答工具不触发授权门禁；`request_human_approval` 本身也不需要预先授权。未知工具有默认拒绝的 fail-closed 策略。
+4. **只读与恢复入口免授权。** 显式列举的只读工具（`read`、`grep`、`glob` 等）、`project_docs` / `kb` 的只读 action、上下文管理工具（`compress` / `decompress` / `acp_*` 等）和问答工具不触发授权门禁；`request_human_approval` 本身不需预先授权，`trace_report` 也免 `docs` grant，避免 Trace Mode 连唯一解锁入口都锁住。`trace_report` 仍须通过 `trigger_id`、证据、目标桶与项目校验；普通 `write_doc` / `append_doc` 仍需要 `docs` 能力。未知工具有默认拒绝的 fail-closed 策略。
 5. **status 如实报告。** `status.human_gate` 报告开关、guard 是否安装成功、待人类确认的问题与当前有效授权（不泄露内部细节）；`humanGate: false` 仅用于单测或回退，`describeFeatures` / `status` 会显示真实开关。逐次确认、外层 `run_code` 令牌继承与首用绑定已由本机制取代。
 
 **保证边界（必须知道）**：这是对「按提示调用工具的 agent」的约束，不是操作系统级安全沙箱。宿主若未提供 `tools.guard` 或注册抛错，插件会把 `human_gate.installed` 标为 `false` 并在 `status.host_compat` 留诊断，但无法阻止其他宿主工具；有宿主写权限的恶意代码仍可修改插件/配置。需要对抗这类攻击时，应由 DSH 宿主与操作系统访问控制隔离。尚未完成真实 Host 重启验收时，也只能宣称 Node 层契约测试通过。

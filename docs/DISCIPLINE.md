@@ -486,7 +486,8 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 1. 逐次确认码被撤回：每次工具调用都要求用户 10 分钟内复制新码，在真实运行中大量过期、打断任务，连 `compress` 也被索码。新模型是**一次说明任务、人类授予限时能力**：未授权时 agent 先调用 `project_docs_write → request_human_approval`，提交目标、计划、所需能力；插件用原生 `ask_user_question` 给出固定三项 `允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`，由宿主问答回传人类选择。用户若直接在聊天回复 `确认任务 <6位码>`（或 `授权 <6位码>`）则作为 15 分钟兜底。
 2. 授权按能力而非逐个工具：`edit`（改文件）、`shell`（执行命令，含 `pwsh` 与 `run_code`）、`docs`（写项目文档库）、`coordinate`（消息、子任务、Team 任务、Timeline 改动）。审批范围由工具风险决定；同一 agent 在有效期内执行已授权能力的调用不再询问，覆盖之外的能力仍拒绝并说明缺项；可再次申请但不会自动扩大既有授权。授权只存在内存、最大 60 分钟，重启失效；`status.human_gate` 如实报告 enabled/installed/待确认/有效授权；`humanGate: false` 仅用于测试或回退。`compress`、`decompress` 等上下文工具属于只读白名单，不触发授权。
-3. 人工授权的真实来源与项目归属、认领、风险、断路器、门禁卡等独立门禁不互相取代；未知工具仍默认拒绝。流程约束不是 OS 沙箱。回归：`test/test-human-gate.mjs` 覆盖只认真实宿主问答、三选项、15/60 分钟 TTL、按能力授予与越界拒绝、PTC 嵌套继承、聊天码兜底与过期；`test/test-gate-cards.mjs` 8 项、`test/test-host-compat-mount.mjs` 45 项。
+3. **Trace Mode 恢复逃生口不再索要 docs grant。** `project_docs_write(action: "trace_report")` 是断路器唯一解锁动作，必须免于 `humanGate` 的 `docs` 能力授权；否则未授权会话中 Trace Mode 会锁住它自己的唯一恢复调用。该豁免仅限这个精确 action，不扩展至 `write_doc` / `append_doc` 等普通文档写入；`trace_report` 仍须通过当前 agent、项目、`trigger_id`、消费端证据与单个目标桶校验。
+4. 人工授权的真实来源与项目归属、认领、风险、断路器、门禁卡等独立门禁不互相取代；未知工具仍默认拒绝。流程约束不是 OS 沙箱。回归：`test/test-human-gate.mjs` 覆盖只认真实宿主问答、三选项、15/60 分钟 TTL、按能力授予与越界拒绝、PTC 嵌套继承、聊天码兜底与过期；`test/test-gate-cards.mjs` 8 项、`test/test-host-compat-mount.mjs` 45 项。
 
 ### 0.37 会话顶部「项目」页与长存挂起申请（26.12.30-hotfix.1）
 
