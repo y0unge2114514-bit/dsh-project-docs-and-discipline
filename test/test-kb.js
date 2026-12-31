@@ -16,6 +16,7 @@ import {
   auditSlice,
   createResource,
   ensureKbDirs,
+  ensureKbInitialized,
   gateStatus,
   getResource,
   kbPaths,
@@ -417,6 +418,70 @@ await test('ensureKbDirs 幂等', async () => {
     const second = await ensureKbDirs(dir)
     assert.equal(first.root, second.root)
     await fs.access(first.rev)
+  } finally {
+    await cleanup()
+  }
+})
+
+await test('ensureKbInitialized 全新 store 自动建好空库且幂等', async () => {
+  const { dir, cleanup } = await tempStore()
+  try {
+    const first = await ensureKbInitialized(dir)
+    assert.equal(first.created_index, true)
+    assert.equal(first.created_changelog, true)
+    const before = await kbStatus(dir)
+    assert.equal(before.initialized, true)
+    assert.equal(before.empty, true)
+    assert.equal(before.resources, 0)
+    assert.match(before.hint, /create_resource/)
+    const paths = kbPaths(dir)
+    const indexBefore = await fs.readFile(paths.index, 'utf8')
+    const second = await ensureKbInitialized(dir)
+    assert.equal(second.created_index, false)
+    assert.equal(second.created_changelog, false)
+    assert.equal(await fs.readFile(paths.index, 'utf8'), indexBefore)
+    await fs.access(paths.rev)
+    await fs.access(paths.changes)
+    await fs.access(paths.views)
+    await fs.access(paths.changelog)
+  } finally {
+    await cleanup()
+  }
+})
+
+await test('ensureKbInitialized 不覆盖已有索引与历史', async () => {
+  const { dir, cleanup } = await tempStore()
+  try {
+    await createResource(dir, { key: 'cache.example.disk', title: 'example disk', value: '40G', author: AUTHOR, reason: '初始登记' })
+    const paths = kbPaths(dir)
+    const indexBefore = await fs.readFile(paths.index, 'utf8')
+    const changelogBefore = await fs.readFile(paths.changelog, 'utf8')
+    const result = await ensureKbInitialized(dir)
+    assert.equal(result.created_index, false)
+    assert.equal(result.created_changelog, false)
+    assert.equal(await fs.readFile(paths.index, 'utf8'), indexBefore)
+    assert.equal(await fs.readFile(paths.changelog, 'utf8'), changelogBefore)
+    const status = await kbStatus(dir)
+    assert.equal(status.empty, false)
+    assert.equal(status.resources, 1)
+    assert.equal(status.hint, undefined)
+  } finally {
+    await cleanup()
+  }
+})
+
+await test('ensureKbInitialized 不覆盖损坏的 RESOURCES.json', async () => {
+  const { dir, cleanup } = await tempStore()
+  try {
+    const paths = kbPaths(dir)
+    await fs.mkdir(paths.root, { recursive: true })
+    await fs.writeFile(paths.index, '{broken', 'utf8')
+    await ensureKbInitialized(dir)
+    assert.equal(await fs.readFile(paths.index, 'utf8'), '{broken')
+    const status = await kbStatus(dir)
+    assert.equal(status.initialized, false)
+    assert.equal(status.empty, false)
+    assert.match(status.hint, /无法解析/)
   } finally {
     await cleanup()
   }

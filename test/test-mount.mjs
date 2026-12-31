@@ -680,6 +680,29 @@ await test('Host 构建号：读工具能自报运行中进程加载的 build �
   assert.equal(['match', 'mismatch', 'unknown'].includes(status.build_match), true, 'build_match 取值异常')
 })
 
+await test('KB 自动初始化：全新 store 首次 status 后已有 kb 空索引', async () => {
+  const fs = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await fs.mkdtemp(join(tmpdir(), 'pd-kb-init-'))
+  try {
+    const { ctx, registered } = fakeCtx()
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
+    const status = await registered.get('project_docs').execute({ action: 'status' })
+    assert.equal(status.kb.initialized, true, 'status 没报告 KB 已初始化')
+    assert.equal(status.kb.empty, true, '空库应报告 empty:true')
+    assert.match(status.kb.hint, /create_resource/)
+    const index = JSON.parse(await fs.readFile(join(dir, 'kb', 'RESOURCES.json'), 'utf8'))
+    assert.deepEqual(index.resources, {}, '空索引不该包含编造的资源')
+    const kbResult = await registered.get('kb').execute({ action: 'status' })
+    assert.equal(kbResult.initialized, true)
+    assert.equal(kbResult.empty, true)
+    assert.equal(kbResult.resources, 0)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
 await test('客户端源码里带着可上报的构建号', async () => {
   const { readFile } = await import('node:fs/promises')
   const text = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')

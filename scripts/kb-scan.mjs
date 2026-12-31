@@ -102,7 +102,11 @@ function gbIn(text) {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (!fs.existsSync(path.join(options.store, 'kb'))) {
-    process.stderr.write(`没有统一信息库：${path.join(options.store, 'kb')}\n先跑 node scripts/kb-migrate.mjs\n`)
+    process.stderr.write(
+      `统一信息库目录尚未创建：${path.join(options.store, 'kb')}\n`
+      + '在 DSH 里调用一次 project_docs 或 kb 工具会自动建好空库，再用 kb 的 create_resource 登记共享事实。\n'
+      + '只有本机保有私有 scripts/kb-seed.mjs 时才需要跑 node scripts/kb-migrate.mjs。\n',
+    )
     process.exit(2)
   }
 
