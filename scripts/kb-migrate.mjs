@@ -21,13 +21,12 @@
 
 import process from 'node:process'
 import {
-  ensureKbDirs,
+  ensureKbInitialized,
   createResource,
   listResources,
   refreshAllViews,
   kbPaths,
 } from '../lib/kb.js'
-import { RESOURCES, CONFLICTS, MIGRATION_AUTHOR } from './kb-seed.mjs'
 
 const B = String.fromCharCode(92)
 
@@ -114,13 +113,30 @@ async function main() {
     return 0
   }
 
+  let seed
+  try {
+    seed = await import('./kb-seed.mjs')
+  } catch (error) {
+    if (error && error.code === 'ERR_MODULE_NOT_FOUND' && String(error.message).includes('kb-seed.mjs')) {
+      process.stderr.write(
+        '缺少私有迁移种子 scripts/kb-seed.mjs（其中是本机真实基建数据，公开仓库不提供）。\n'
+        + '空库无需本脚本：在 DSH 中调用一次 project_docs 或 kb 工具就会自动建好空库，'
+        + '再用 kb 的 create_resource 逐条登记已确认的共享事实。\n'
+        + '仅当本机有私有种子时，把它放回 scripts/kb-seed.mjs 后再运行本脚本。\n',
+      )
+      return 2
+    }
+    throw error
+  }
+  const { RESOURCES, CONFLICTS, MIGRATION_AUTHOR } = seed
+
   const store = repairStoreArg(args.store)
   const paths = kbPaths(store)
   process.stdout.write(`文档库根：${store}\n知识库目录：${paths.root}\n`)
   if (args.dryRun) process.stdout.write('模式：DRY RUN（不写盘）\n')
   process.stdout.write('\n')
 
-  if (!args.dryRun) ensureKbDirs(store)
+  if (!args.dryRun) await ensureKbInitialized(store)
 
   const existing = new Set()
   try {

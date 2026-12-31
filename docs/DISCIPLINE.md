@@ -495,6 +495,13 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 2. 挂起申请（待批准任务授权、待审门禁卡草案）保留期改为 `HUMAN_PENDING_TTL_MS = 24 小时`，不再沿用 15 分钟短授权档；人类回答后，15/60 分钟有效期仍从回答时刻起算。因此离开后回来的批准不会因挂起记录过期而静默失效。
 3. 只读路由 `GET /project-docs/api/session?id=<sessionId>` 复用 Web 鉴权，返回 `lib/session-context.js` 的视图投影 `{project, gate_cards, human_gate, pending_requests}`；不授予权限、不修改绑定或门禁卡。`HOST_BUILD` 与 `CLIENT_BUILD` 升到 `20261230-2`，包版本 `26.12.30-hotfix.1`。
 
+### 0.38 统一信息库首次使用自动初始化（26.12.31）
+
+1. 旧实现只在 `create_resource` / `record_change` / `audit` / `refresh_views` 等写入路径上懒创建 `<storeDir>/kb/`；**只读的 `kb status` / `list` 在空库上不建目录、不建索引**，而公开仓库从不提供含真实基建数据的 `scripts/kb-seed.mjs`，因此其他机器安装插件后既没有库，`scripts/kb-migrate.mjs` 也无法运行；agent 在系统提示里只看到「强制使用 kb」，空库时没有第一步可做。这是「其他机器没自动创建 kb、问 agent 一问三不知」的根因。
+2. `lib/kb.js` 新增并导出 `ensureKbInitialized(storeDir)`：仅当索引/CHANGELOG 不存在时用排他创建写入空 `RESOURCES.json` 与空 `CHANGELOG.md`，返回 `created_index` / `created_changelog`；已有文件（含损坏 JSON）一律不覆盖。`kbStatus` 先调用它，并返回 `initialized`、`empty` 与可执行的 `hint`（空库提示用 `create_resource` 登记已确认事实，没有可信事实不要编造；损坏索引提示人工检查/恢复）。`project_docs`（含只读 `status`）与 `kb` 工具在首次执行时调用初始化；`status` 新增 `kb` 摘要。
+3. `scripts/kb-migrate.mjs` 改为按需动态加载私有种子 `./kb-seed.mjs`，缺失时退出码 2 并给出「空库无需迁移、用 create_resource」说明，不再直接抛模块找不到；`scripts/kb-scan.mjs` 缺库提示同步。初始化只建空库，不搬旧数据，也不以种子替代真实项目事实。
+4. 回归：`test/test-kb.js` 21 项（自动初始化、幂等、不覆盖已有/损坏索引、空库指引）、`test/test-mount.mjs` 46 项（全新 store 首次 `project_docs status` 后 `kb.initialized=true`、`empty=true`、RESOURCES 为空、`kb status` 同样可用）。包版本 `26.12.31`，`HOST_BUILD` 与 `CLIENT_BUILD` 同为 `20261231-1`。
+
 判据：「约束不能由被约束的 agent 自行改写；agent 可提议停用草案，只有人类能启用或删除。」「非只读操作先由 agent 说明任务，再由人类按能力授予限时授权；授权只来自宿主记录的真实选择。」
 
 ## 版本记录
@@ -542,3 +549,4 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-29 | v5.3 | 新增 §0.35 门禁卡人类掌控（`26.12.29`）：agent 的 `save_gate_card` 只写停用草案且不可覆盖，`remove_gate_card` 恒拒；人类在项目详情页「门禁卡」子页面新增、编辑、启停、删除；人类路由校验同源面板头，命中提示指向人类入口；新增 `test-gate-cards-client.mjs` 7 项、门禁卡与挂载测试更新，全量 67 个测试文件；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1` | 用户指出 agent 能自行写门禁卡等于绕过门禁；要求门禁卡只能由人类掌控 |
 | 2026-12-30 | v5.5 | 新增 §0.37（`26.12.30-hotfix.1`）：`conversation.view` 会话顶部「项目」标签页 + `GET /api/session` + `lib/session-context.js`；侧栏移除门禁卡；挂起申请保留 24 小时、授权仍从回答时刻起算；`test/test-session-context.mjs` 5 项、`test/test-human-gate.mjs` 13 项；构建升到 `20261230-2` | 用户指出侧栏项目文档页过臃肿，要求会话顶部按轨迹/统计同款展示当前项目、门禁卡、生效授权与挂起申请，且离开回来后能处理 |
 | 2026-12-30 | v5.4 | 新增 §0.36 任务级人工授权（`26.12.30`）：`lib/human-gate.js` 改为 `request_human_approval` + 原生 `ask_user_question` 三选项（15/60 分钟/拒绝），按 `edit`/`shell`/`docs`/`coordinate` 能力授权、只存内存并按宿主真实回答校验；`compress`/`decompress` 回归只读白名单；`test/test-human-gate.mjs` 12 项、门禁卡测试 8 项；撤回 `v26.12.28-hotfix.1`、`v26.12.29` 的 GitHub Release（对应 tag 亦已删除）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261230-1` | 用户实测逐次确认码太难用，明确要求改为任务级人工授权并关闭 `humanGate` 直至新版可用 |
+| 2026-12-31 | v5.6 | 新增 §0.38（`26.12.31`）：`ensureKbInitialized` 在首次 `project_docs` / `kb` 调用时建空索引与空 CHANGELOG，`kbStatus` 增 `initialized` / `empty` / 提示，`kb-migrate` 缺私有种子时优雅退出 2，README 增空库指引与任务级授权文案；`test-kb` 21 项、`test-mount` 46 项；构建 `20261231-1` | 用户报告其他机器安装后没有自动创建 kb、agent 对 kb 一问三不知；深查根因是公开包无迁移种子且只读调用不初始化 |
