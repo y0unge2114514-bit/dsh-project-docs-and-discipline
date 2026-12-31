@@ -496,6 +496,18 @@ await test('status 如实报告人类授权门禁安装状态；humanGate:false 
   eq(runGuards(off, call('write', { file_path: 'a.txt', content: 'x' })), undefined)
 })
 
+await test('Trace Mode 逃生动作免 docs 授权，但普通项目文档写入仍需授权', () => {
+  const traceArgs = { action: 'trace_report', project: 'p', trigger_id: 'fp@at', evidence: 'trace' }
+  const writeArgs = { action: 'write_doc', project: 'p', doc_name: 'PROJECT.md', content: 'x' }
+  eq(requiredScopesFor('project_docs_write', traceArgs).length, 0, 'trace_report 必须能解除断路器死锁')
+  eq(requiredScopesFor('project_docs_write', writeArgs).join(','), 'docs', '普通文档写入仍需要 docs 能力')
+
+  const env = mountHumanGate(path.join(tempStore, 'trace-escape-flow'))
+  eq(runGuards(env, call('project_docs_write', traceArgs)), undefined, '没有 docs grant 时 trace_report 必须通过 humanGate')
+  const blocked = runGuards(env, call('project_docs_write', writeArgs))
+  ok(typeof blocked === 'string' && blocked.includes('docs'), '同一会话的普通 write_doc 仍被 docs 授权拦截')
+})
+
 fs.rmSync(tempStore, { recursive: true, force: true })
 
 console.log('')
