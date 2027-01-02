@@ -6,12 +6,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { memorySummary, readFacts, recallFacts, rememberFact } from '../lib/memory-ledger.js'
+import { factsFile, memorySummary, readFacts, recallFacts, rememberFact } from '../lib/memory-ledger.js'
 import { lastUserHint, renderStateCard, stateCardDigest } from '../lib/context-card.js'
 import { recallMemory, recallRefHints } from '../lib/memory-recall.js'
 import {
   appendCompactionEvent,
   compactionRecord,
+  readCompactionSummary,
+  compactionLogPath,
   readCompactionEvents,
   summarizeCompactionEvents,
 } from '../lib/memory-observer.js'
@@ -38,6 +40,44 @@ async function tempStore() {
 }
 
 console.log('test-memory-layers.mjs')
+
+await test('账本缓存隔离调用方修改，外部替换或删除立即失效', async () => {
+  const dir = await tempStore()
+  const open = fs.open
+  try {
+    await rememberFact(dir, 'demo', { text: 'old', sourceRefs: ['one'] })
+    const file = factsFile(dir, 'demo')
+    const first = await readFacts(dir, 'demo')
+    first[0].sourceRefs.push('mutated')
+    let opens = 0
+    fs.open = (...args) => { opens++; return open(...args) }
+    assert.deepEqual((await readFacts(dir, 'demo'))[0].sourceRefs, ['one'])
+    assert.equal(opens, 0)
+    await fs.writeFile(file + '.next', JSON.stringify({ id: 'new', text: 'updated' }))
+    await fs.rename(file + '.next', file)
+    assert.equal((await readFacts(dir, 'demo'))[0].text, 'updated')
+    await fs.unlink(file)
+    assert.deepEqual(await readFacts(dir, 'demo'), [])
+  } finally {
+    fs.open = open
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('万行压缩日志流式计数与全量一致，坏行跳过且追加可见', async () => {
+  const dir = await tempStore()
+  try {
+    const file = compactionLogPath(dir)
+    const line = JSON.stringify({ event: 'compaction/end', at: 'demo', source: '测试' })
+    await fs.writeFile(file, (line + '\n').repeat(10000) + '{bad\n')
+    const expected = summarizeCompactionEvents(await readCompactionEvents(dir))
+    assert.deepEqual(await readCompactionSummary(dir), expected)
+    await appendCompactionEvent(dir, 'compaction/start', {})
+    assert.equal((await readCompactionSummary(dir)).total, 10001)
+    await fs.truncate(file)
+    assert.deepEqual(await readCompactionSummary(dir), summarizeCompactionEvents([]))
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
 
 await test('rememberFact 追加写入，readFacts 读出 active 事实', async () => {
   const storeDir = await tempStore()

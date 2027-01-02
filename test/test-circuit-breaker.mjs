@@ -132,6 +132,13 @@ test('failureScopeOf: shell 命令按命令头分桶', () => {
   assert.equal(failureScopeOf({ toolName: 'read', args: { file_path: 'x.js' } }).scopeKey, '')
 })
 
+test('failureScopeOf: fl_bash / run_code 也按命令头分桶，不再落进全局桶', () => {
+  assert.equal(failureScopeOf({ toolName: 'fl_bash', args: { command: 'node test/x.mjs' } }).scopeKey, 'cmd:node test/x.mjs')
+  assert.equal(failureScopeOf({ toolName: 'run_code', args: { code: 'node test/x.mjs' } }).scopeKey, 'cmd:node test/x.mjs')
+  assert.equal(failureScopeOf({ toolName: 'run_code', args: { code: 'npm install' } }).scopeKey, 'cmd:npm install')
+  assert.equal(failureScopeOf({ toolName: 'run_code', args: {} }).scopeKey, '')
+})
+
 test('breakerKey: 无 scope 时保持 agent 全局，有 scope 时拼接', () => {
   assert.equal(breakerKey('agent-1', ''), 'agent-1')
   assert.equal(breakerKey('agent-1', 'file:lib/x.js'), 'agent-1::file:lib/x.js')

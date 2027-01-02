@@ -268,6 +268,20 @@ await test('长命令门禁：带 run_in_background 或 30 秒超时后放行', 
   }
 })
 
+await test('长命令门禁覆盖当前 Harness 的 fl_bash / run_code（旧实现只认 pwsh/batch/terminal）', async () => {
+  const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-fl' } })
+  plugin.apply(ctx, { humanGate: false })
+  const long = [{
+    name: 'fl_bash', callId: 'call-fl', arguments: { command: 'npm install' }, agent: { id: 'agent-long-fl', steer() {} },
+  }, {
+    name: 'run_code', callId: 'call-rc', arguments: { code: 'npm install && npm run build' }, agent: { id: 'agent-long-rc', steer() {} },
+  }]
+  for (const execution of long) {
+    const messages = longCommandVerdict(guards, execution)
+    assert.ok(messages.length > 0, execution.name + ' 的前台长命令没有被拦截')
+  }
+})
+
 await test('长命令门禁：longCommandGuard: false 时完全关闭', async () => {
   const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-long-off' } })
   plugin.apply(ctx, { humanGate: false, longCommandGuard: false })
@@ -287,6 +301,45 @@ await test('长命令门禁：longCommandGuard: false 时完全关闭', async ()
 // `tools/result` must make the very next `read` come back with the checker command.
 const SEP = String.fromCharCode(92)
 const SYNTAX_FILE = 'D:' + SEP + 'work' + SEP + 'a.js'
+
+await test('预算阻塞时固定裁决问答可达，附加语句和普通调用仍被拒', async () => {
+  const agent = { id: 'budget-decision' }
+  const fixture = fakeCtx({ initiator: agent })
+  const { ctx, guards, handlers } = fixture
+  plugin.apply(ctx, { humanGate: false, disciplineGuard: false, circuitBreaker: false })
+  for (let i = 0; i < 6; i++) for (const h of handlers.filter(x => x.name === 'tools/result')) {
+    await h.fn({ agent, name: 'read', callId: 'failure-' + i, arguments: {} }, { isError: true })
+  }
+  const check = (code, timeoutMs = 30000) => guards.map(g => g({ agent, name: 'run_code', arguments: { code, timeoutMs } })).filter(Boolean).join(' ')
+  const question = 'inspect(await tools.ask_user_question({"questions":[{"id":"progress-decision","question":"无进展中断：请查看上方复盘记录，决定下一步。","options":[{"label":"继续（推荐）"},{"label":"换方案"},{"label":"停止"}]}]}))'
+  assert.match(check('1'), /无进展预算/)
+  assert.equal(check(question, 600000), '')
+  assert.match(check(question + ';true'), /无进展预算/)
+  const { registered } = fixture
+  for (let i = 1; i <= 3; i++) {
+    const result = await registered.get('project_docs_write').execute({ action: 'retro_report', attempts: '已核对实际执行结果及等待时间', hypothesis: '计时窗口重复记录人工等待' + i, next_approach: '下一步分离等待计时并逐项核对' + i })
+    assert.equal(result.ok, true)
+  }
+  for (let i = 0; i < 6; i++) for (const h of handlers.filter(x => x.name === 'tools/result')) {
+    await h.fn({ agent, name: 'read', callId: 'failure-' + i, arguments: {} }, { isError: true })
+  }
+  const dynamic = check('1').split(String.fromCharCode(10)).at(-1)
+  for (let i = 1; i <= 3; i++) assert.ok(dynamic.includes('人工等待' + i))
+  assert.equal(check(dynamic, 600000), '')
+  assert.match(check(dynamic + ';true'), /无进展预算/)
+  assert.match(check(dynamic.replace('人工等待1', '其他文字')), /无进展预算/)
+  const args = JSON.parse(dynamic.slice('inspect(await tools.ask_user_question('.length, -2))
+  const answer = async (label, id = 'progress-decision') => {
+    for (const h of handlers.filter(x => x.name === 'tools/result')) {
+      await h.fn({ agent, name: 'ask_user_question', arguments: args }, { value: { answers: [{ id, selected: [label] }] } })
+    }
+  }
+  await answer('停止')
+  await answer('继续（推荐）', 'other')
+  assert.match(check('1'), /无进展预算/)
+  await answer('继续（推荐）')
+  assert.doesNotMatch(check('1'), /无进展预算/)
+})
 
 function compilerVerdict(guards, execution) {
   const messages = []
@@ -1006,6 +1059,275 @@ await test('register_tool 少字段时，错误里带真实字段名', async () 
 
 // blockedMessage 叫模型去调 project_docs_write → retro_report。这个 action 必须真的
 // 存在，否则「交复盘解锁」没有入口，任何宿主都会被永久卡在无进展中断里（死锁）。
+await test('riskGuard 独立于 claimGuard：claimGuard:false 时风险硬拦仍生效', async () => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-risk-'))
+  const rootDir = await mkdtemp(join(tmpdir(), 'pd-risk-proj-'))
+  try {
+    const store = await import('../lib/store.js')
+    const created = await store.createProject(storeDir, { title: 'Risk', root: rootDir, summary: 'risk test' })
+    const project = created.project
+    const target = join(rootDir, 'old.txt')
+    await writeFile(target, 'old', 'utf8')
+    await store.claimWork(storeDir, project.id, { agent: 'peer', scope: 'old', paths: ['old.txt'], ttl_minutes: 30 })
+    const { ctx, guards } = fakeCtx({ initiator: { id: 'agent-risk', steer() {} }, sessions: { 'agent-risk': { header: { cwd: rootDir } } } })
+    plugin.apply(ctx, { humanGate: false, storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false, supervisor: false })
+    // 等项目快照的异步刷新落地（apply 里是 void refreshProjects()）
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const execution = { agent: { id: 'agent-risk', steer() {} }, name: 'write', callId: 'risk-1', arguments: { file_path: target, content: 'new' } }
+    const refusals = []
+    for (const guard of guards) {
+      const r = guard(execution)
+      if (typeof r === 'string') refusals.push(r)
+    }
+    assert.ok(refusals.some((m) => /风险拦截/.test(m)), 'claimGuard 关掉后 riskGuard 仍应拦截他人认领路径的覆盖写：' + JSON.stringify(refusals).slice(0, 300))
+  } finally {
+    await rm(storeDir, { recursive: true, force: true })
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
+await test('数字账本按 agent 隔离：write_doc 用调用者自己的实测数字', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-num-'))
+  try {
+    const store = await import('../lib/store.js')
+    await store.createProject(storeDir, { id: 'p-num', title: 'Num' })
+    const agentA = { id: 'agent-num-a', steer() {} }
+    const agentB = { id: 'agent-num-b', steer() {} }
+    let current = agentA
+    const { ctx, registered, handlers } = fakeCtx({ initiator: agentA })
+    const originalGet = ctx.get.bind(ctx)
+    ctx.get = (name) => name === 'agents' ? { currentInitiator: () => current } : originalGet(name)
+    plugin.apply(ctx, { humanGate: false, storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false })
+    const writeTool = registered.get('project_docs_write')
+    const observers = handlers.filter(({ name }) => name === 'tools/result')
+    for (const { fn } of observers) await fn({ agent: agentA, name: 'run_code', callId: 'num-a', arguments: { code: 'node count.mjs' } }, { isError: false, content: [{ type: 'text', text: '共 357 页' }] })
+    const aBlocked = await writeTool.execute({ action: 'write_doc', project: 'p-num', doc_name: 'REPORT.md', content: '共 189 页' })
+    assert.equal(aBlocked.rule, 'numbers', 'A 自己写错数字应被拦：' + JSON.stringify(aBlocked).slice(0, 200))
+    current = agentB
+    const bResult = await writeTool.execute({ action: 'write_doc', project: 'p-num', doc_name: 'REPORT.md', content: '共 189 页' })
+    assert.notEqual(bResult.rule, 'numbers', 'B 不应被 A 的数字账本串扰：' + JSON.stringify(bResult).slice(0, 200))
+  } finally {
+    await rm(storeDir, { recursive: true, force: true })
+  }
+})
+
+await test('execution.arguments 为 JSON 字符串时门禁仍生效（behaviour guard 收到字符串参数）', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await mkdtemp(join(tmpdir(), 'pd-strargs-'))
+  try {
+    const agent = { id: 'agent-strargs', steer() {} }
+    const { ctx, guards, handlers } = fakeCtx({ initiator: agent })
+    plugin.apply(ctx, { humanGate: false, storeDir, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false })
+    const observers = handlers.filter(({ name }) => name === 'tools/result')
+    for (const name of ['a.md', 'b.csv', 'c.txt', 'd.html', 'e.json']) {
+      for (const { fn } of observers) await fn({ agent, name: 'write', callId: 'w-' + name, arguments: JSON.stringify({ file_path: name, content: 'x' }) }, { isError: false, content: [{ type: 'text', text: 'ok' }] })
+    }
+    const execution = { agent, name: 'write', callId: 'w-f', arguments: JSON.stringify({ file_path: 'f.md', content: 'x' }) }
+    const refusals = []
+    for (const guard of guards) {
+      const r = guard(execution)
+      if (typeof r === 'string') refusals.push(r)
+    }
+    assert.ok(refusals.some((m) => m.includes('没有一个是代码文件')), '字符串 arguments 下交付物契约也应拦住：' + JSON.stringify(refusals).slice(0, 200))
+  } finally {
+    await rm(storeDir, { recursive: true, force: true })
+  }
+})
+
+await test('supervisor:false 只关监督提示：其余独立门禁仍生效（sleepGuard 仍拦长 sleep）', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-supoff-'))
+  try {
+    const agent = { id: 'agent-supoff', steer() {} }
+    const { ctx, guards } = fakeCtx({ initiator: agent })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir, supervisor: false, disciplineGuard: false, projectBinding: false, planGate: false, claimGuard: false })
+    const execution = { agent, name: 'pwsh', callId: 'sleep-1', arguments: { command: 'Start-Sleep -Seconds 120' } }
+    const refusals = []
+    for (const guard of guards) {
+      const r = guard(execution)
+      if (typeof r === 'string') refusals.push(r)
+    }
+    assert.ok(refusals.some((m) => /sleep|睡眠|等待/.test(m)), 'supervisor:false 不应关掉 sleepGuard：' + JSON.stringify(refusals).slice(0, 200))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('项目快照：并发刷新串行合并，过期结果不发布，失败后可重试', async () => {
+  const { serializedRefresh } = await import('../lib/project-runtime.js')
+  const seen = []
+  let scans = 0
+  let release
+  const first = new Promise((resolve) => { release = resolve })
+  const refresh = serializedRefresh(async () => {
+    scans += 1
+    if (scans === 1) await first
+    if (scans === 3) throw new Error('temporary')
+    return scans
+  }, (n) => seen.push(n))
+  const pending = refresh()
+  await Promise.resolve()
+  for (let i = 0; i < 20; i += 1) assert.equal(refresh(), pending)
+  assert.equal(scans, 1)
+  release()
+  await pending
+  assert.deepEqual(seen, [2])
+  await refresh()
+  await refresh()
+  assert.deepEqual(seen, [2, 4])
+})
+
+await test('嵌套读文档：只有固定读取可进入，实际成功前不能写入', async () => {
+  const fs = (await import('node:fs/promises')).default
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await fs.mkdtemp(join(tmpdir(), 'pd-nested-'))
+  try {
+    const agent = { id: 'demo' }
+    const session = { header: { cwd: storeDir, origin: 'main' }, ownEvents: () => [] }
+    const { ctx, registered, guards } = fakeCtx({ initiator: agent, sessions: { demo: session } })
+    plugin.apply(ctx, { storeDir, humanGate: false, disciplineGuard: false, claimGuard: false, planGate: false, skillGate: false, projectBinding: false })
+    await registered.get('project_docs_write').execute({ action: 'create_project', id: 'alpha', title: 'Alpha', root: storeDir })
+    const check = code => {
+      const call = { agent, name: 'run_code', arguments: { code } }
+      for (const guard of guards) { const result = guard(call); if (result !== undefined) return result }
+    }
+    const args = { action: 'read_doc', project: 'alpha', kind: 'project', doc_name: 'PROJECT.md' }
+    const code = `inspect(await tools.project_docs(${JSON.stringify(args)}))`
+    const write = 'await tools.write({file_path: "a.txt", content: "x"})'
+    assert.match(check(write), /项目文档门禁/)
+    assert.equal(check(code), undefined)
+    const retro = { action: 'retro_report', attempts: '已经核对主入口调用顺序但仍然被拦截', hypothesis: '外层执行器比内部工具更早触发守卫', next_approach: '改用仅包含一个工具的固定调用来复现' }
+    const rescue = `inspect(await tools.project_docs_write(${JSON.stringify(retro)}))`
+    const trace = 'inspect(await tools.project_docs_write({"action":"trace_report","project":"alpha","trigger_id":"x","evidence":"pending"}))'
+    assert.equal(check(rescue), undefined)
+    assert.equal(check(trace), undefined)
+    for (const bad of [code + ';' + write, code.replace('alpha', 'beta'), code.replace('project"', 'credential"'), rescue + ';' + write, rescue.replace('retro_report', 'write_doc'), write]) {
+      assert.match(check(bad), /项目文档门禁|风险拦截/)
+    }
+    await assert.rejects(registered.get('project_docs').execute({ ...args, doc_name: 'missing.md' }))
+    assert.match(check(write), /项目文档门禁/)
+    session.ownEvents = () => [{ type: 'tool/call', data: { name: 'project_docs', arguments: args } }]
+    assert.match(check(write), /项目文档门禁/)
+    const doc = await registered.get('project_docs').execute(args)
+    assert.ok(doc.doc.content)
+    assert.equal(check(write), undefined)
+  } finally { await fs.rm(storeDir, { recursive: true, force: true }) }
+})
+
+await test('默认组合：有他人认领时允许读取，但不能借读取模板写入；未授权仍需 shell', async () => {
+  const fs = (await import('node:fs/promises')).default
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await fs.mkdtemp(join(tmpdir(), 'pd-nested-'))
+  try {
+    const agent = { id: 'demo' }
+    const sessions = { demo: { header: { cwd: storeDir, origin: 'main' }, ownEvents: () => [] } }
+    const store = await import('../lib/store.js')
+    await store.createProject(storeDir, { id: 'alpha', title: 'Alpha', root: storeDir })
+    await store.claimWork(storeDir, 'alpha', { agent: 'other', scope: 'src/', paths: ['src/**'] })
+    const { docBootstrap } = await import('../lib/recovery-call.js')
+    const code = docBootstrap('alpha', 'project')
+    for (const humanGate of [true, false]) {
+      const { ctx, guards, registered } = fakeCtx({ initiator: agent, sessions })
+      plugin.apply(ctx, { storeDir, humanGate })
+      await registered.get('project_docs_write').execute({ action: 'create_project', id: humanGate ? 'beta' : 'gamma', title: humanGate ? 'Beta' : 'Gamma' })
+      const check = code => {
+        const call = { agent, name: 'run_code', arguments: JSON.stringify({ code }) }
+        for (const guard of guards) { const result = guard(call); if (result !== undefined) return result }
+      }
+      if (humanGate) assert.match(check(code), /授权|确认/)
+      else {
+        assert.equal(check(code), undefined)
+        assert.equal(check(docBootstrap('alpha', 'collab')), undefined)
+        assert.equal(check('inspect(await tools.project_docs({"action":"status"}))'), undefined)
+        assert.equal(check('inspect(await tools.project_docs({"action":"list_claims","project":"alpha"}))'), undefined)
+        assert.match(check('inspect(await tools.project_docs_write({"action":"claim_work","project":"alpha","agent":"demo","scope":"docs/"}))'), /写入目标门禁/)
+        const bind = { action: 'bind_project', project: 'alpha' }
+        assert.equal(check(`inspect(await tools.project_docs_write(${JSON.stringify(bind)}))`), undefined)
+        await registered.get('project_docs_write').execute(bind)
+        assert.equal(check('inspect(await tools.project_docs_write({"action":"claim_work","project":"alpha","agent":"demo","scope":"docs/"}))'), undefined)
+        assert.ok(check(code + ';await tools.write({file_path:"src/x.js",content:"x"})'))
+      }
+    }
+  } finally { await fs.rm(storeDir, { recursive: true, force: true }) }
+})
+
+await test('会话路由：无绑定不扫库、绑定只读目标项目，外部切换立即生效', async () => {
+  const fs = (await import('node:fs/promises')).default
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const storeDir = await fs.mkdtemp(join(tmpdir(), 'pd-route-'))
+  const store = await import('../lib/store.js')
+  const original = fs.readdir
+  try {
+    const { ctx, routes, registered } = fakeCtx({ initiator: { id: 'demo' } })
+    plugin.apply(ctx, { storeDir, humanGate: false })
+    await registered.get('project_docs_write').execute({ action: 'create_project', id: 'alpha', title: 'Alpha' })
+    await store.createProject(storeDir, { id: 'beta', title: 'Beta' })
+    const route = routes.find((item) => item.path === '/project-docs')
+    const dirs = []
+    fs.readdir = async (path, ...args) => { dirs.push(String(path)); return original(path, ...args) }
+    async function query(id) {
+      let result
+      await route.handler({ method: 'GET', url: '/project-docs/api/session?id=' + id, headers: {} }, {
+        setHeader() {}, end(text) { result = JSON.parse(text) },
+      })
+      assert.equal(result.ok, true)
+      return result
+    }
+    assert.equal((await query('other')).project, null)
+    assert.equal(dirs.length, 0)
+    assert.equal((await query('demo')).project.title, 'Alpha')
+    assert.ok(!dirs.some((p) => p.includes('beta') || p === join(storeDir, 'projects')))
+    await fs.writeFile(join(storeDir, 'bindings.json'), JSON.stringify({ demo: { projectId: 'beta' } }))
+    assert.equal((await query('demo')).project.id, 'beta')
+    await fs.writeFile(join(storeDir, 'bindings.json'), JSON.stringify({ demo: { projectId: 'missing' } }))
+    assert.equal((await query('demo')).project_missing, true)
+  } finally {
+    fs.readdir = original
+    await fs.rm(storeDir, { recursive: true, force: true })
+  }
+})
+
+await test('/api/health 只允许 GET 且先过 action header / 同源校验', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-health-'))
+  try {
+    const { ctx, routes } = fakeCtx()
+    plugin.apply(ctx, { humanGate: false, storeDir: dir })
+    const prefix = routes.find((route) => route.path === '/project-docs')
+    {
+      const calls = []
+      const request = { method: 'POST', url: '/project-docs/api/health', headers: {}, async *[Symbol.asyncIterator]() { yield Buffer.from('{}') } }
+      const response = { statusCode: 0, setHeader() {}, end(text) { calls.push({ status: this.statusCode, text }) } }
+      await prefix.handler(request, response)
+      assert.equal(response.statusCode, 400, '无头 POST /api/health 应被拒：' + calls[0]?.text)
+    }
+    {
+      const calls = []
+      const request = { method: 'GET', url: '/project-docs/api/health', headers: {} }
+      const response = { statusCode: 0, setHeader() {}, end(text) { calls.push({ status: this.statusCode, text }) } }
+      await prefix.handler(request, response)
+      assert.equal(response.statusCode, 200)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 await test('retro_report 入口存在：缺段会点名，合格会解锁', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
@@ -1187,6 +1509,25 @@ await test('按交付类型验收：deck 给齐渲染 + 同尺寸对照才通过
     assert.equal(record.exit_code, 0)
     assert.ok(record.dimensions.includes('render'), `dimensions 应含 render：${JSON.stringify(record.dimensions)}`)
     assert.ok(record.dimensions.includes('file'), `dimensions 应含 file：${JSON.stringify(record.dimensions)}`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('typedEvidence: false 时 deck 不再要求渲染证据（开关真的生效）', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'pd-typed-off-'))
+  try {
+    const { ctx, registered } = fakeCtx({ initiator: { id: 'agent-typed-off' } })
+    plugin.apply(ctx, { humanGate: false, storeDir: dir, typedEvidence: false })
+    const writeTool = registered.get('project_docs_write')
+    // 0.7.0 的三类基础证据（请求 / 文件 / 环境），不含任何渲染证据
+    const evidence = 'HTTP/1.1 200 OK\nContent-Length: 2400000\ndist/deck.pdf 2.4 MB\nmd5: 一致'
+    const result = await writeTool.execute({ action: 'verify_deliverable', project: 'p-typed-off', summary: '关闭 typedEvidence 后按基础三类证据验收', evidence, deliverable_type: 'deck' })
+    assert.equal(result.verification.deliverable_type, 'deck')
+    assert.ok(!result.verification.dimensions.includes('render'), '关掉 typedEvidence 后不应强制 render 维度')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

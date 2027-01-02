@@ -484,25 +484,77 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 
 ### 0.36 任务级人工授权取代逐次确认码（26.12.30）
 
-1. 逐次确认码被撤回：每次工具调用都要求用户 10 分钟内复制新码，在真实运行中大量过期、打断任务，连 `compress` 也被索码。新模型是**一次说明任务、人类授予限时能力**：未授权时 agent 先调用 `project_docs_write → request_human_approval`，提交目标、计划、所需能力；插件用原生 `ask_user_question` 给出固定三项 `允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`，由宿主问答回传人类选择。用户若直接在聊天回复 `确认任务 <6位码>`（或 `授权 <6位码>`）则作为 15 分钟兜底。
-2. 授权按能力而非逐个工具：`edit`（改文件）、`shell`（执行命令，含 `pwsh` 与 `run_code`）、`docs`（写项目文档库）、`coordinate`（消息、子任务、Team 任务、Timeline 改动）。审批范围由工具风险决定；同一 agent 在有效期内执行已授权能力的调用不再询问，覆盖之外的能力仍拒绝并说明缺项；可再次申请但不会自动扩大既有授权。授权只存在内存、最大 60 分钟，重启失效；`status.human_gate` 如实报告 enabled/installed/待确认/有效授权；`humanGate: false` 仅用于测试或回退。`compress`、`decompress` 等上下文工具属于只读白名单，不触发授权。
+1. 逐次确认码被撤回：每次工具调用都要求用户 10 分钟内复制新码，在真实运行中大量过期、打断任务，连 `compress` 也被索码。新模型是**一次说明任务、人类授予限时能力**：未授权时 agent 先调用 `project_docs_write → request_human_approval`，提交目标、计划、所需能力；插件用原生 `ask_user_question` 给出固定三项 `允许 · 8 小时`、`允许 · 24 小时`、`不批准`，由宿主问答回传人类选择。用户若直接在聊天回复 `确认任务 <6位码>`（或 `授权 <6位码>`）则作为 8 小时兜底。
+2. 授权按能力而非逐个工具：`edit`（改文件）、`shell`（执行命令，含 `pwsh` 与 `run_code`）、`docs`（写项目文档库）、`coordinate`（消息、子任务、Team 任务、Timeline 改动）。审批范围由工具风险决定；同一 agent 在有效期内执行已授权能力的调用不再询问，覆盖之外的能力仍拒绝并说明缺项；可再次申请但不会自动扩大既有授权。授权只存在内存、最长 24 小时，重启失效；`status.human_gate` 如实报告 enabled/installed/待确认/有效授权；`humanGate: false` 仅用于测试或回退。`compress`、`decompress` 等上下文工具属于只读白名单，不触发授权。
 3. **Trace Mode 恢复逃生口不再索要 docs grant。** `project_docs_write(action: "trace_report")` 是断路器唯一解锁动作，必须免于 `humanGate` 的 `docs` 能力授权；否则未授权会话中 Trace Mode 会锁住它自己的唯一恢复调用。该豁免仅限这个精确 action，不扩展至 `write_doc` / `append_doc` 等普通文档写入；`trace_report` 仍须通过当前 agent、项目、`trigger_id`、消费端证据与单个目标桶校验。
-4. 人工授权的真实来源与项目归属、认领、风险、断路器、门禁卡等独立门禁不互相取代；未知工具仍默认拒绝。流程约束不是 OS 沙箱。回归：`test/test-human-gate.mjs` 覆盖只认真实宿主问答、三选项、15/60 分钟 TTL、按能力授予与越界拒绝、PTC 嵌套继承、聊天码兜底与过期；`test/test-gate-cards.mjs` 8 项、`test/test-host-compat-mount.mjs` 45 项。
+4. 人工授权的真实来源与项目归属、认领、风险、断路器、门禁卡等独立门禁不互相取代；未知工具仍默认拒绝。流程约束不是 OS 沙箱。回归：`test/test-human-gate.mjs` 覆盖只认真实宿主问答、三选项、8/24 小时 TTL、按能力授予与越界拒绝、PTC 嵌套继承、聊天码兜底与过期；`test/test-gate-cards.mjs` 8 项、`test/test-host-compat-mount.mjs` 45 项。
 
 ### 0.37 会话顶部「项目」页与长存挂起申请（26.12.30-hotfix.1）
 
 1. 项目文档插件在 DSH 公开槽位 `conversation.view` 注册会话级「项目」标签页（`id: 'project-docs-session'`，`order: 50`）：只按当前会话的 `bindings.json` 显式绑定展示所属项目摘要、在用门禁卡管理区、当前生效授权与挂起的操作申请；绝不按 cwd 猜测，也不把别的会话授权混入。侧栏「项目文档」保留跨项目文档库，但移除门禁卡入口。
-2. 挂起申请（待批准任务授权、待审门禁卡草案）保留期改为 `HUMAN_PENDING_TTL_MS = 24 小时`，不再沿用 15 分钟短授权档；人类回答后，15/60 分钟有效期仍从回答时刻起算。因此离开后回来的批准不会因挂起记录过期而静默失效。
+2. 挂起申请（待批准任务授权、待审门禁卡草案）在 26.12.30-hotfix.1 曾设为 24 小时保留；27.01.01 异步审批队列改造后，待批准任务授权改为**无限期挂起**（无 TTL，持久化到 `human-gate-pending.json`，Host 重启可恢复，直到人类批准、拒绝或取消）；人类回答后，8/24 小时有效期仍从回答时刻起算。因此离开后回来的批准不会因挂起记录过期而静默失效。
 3. 只读路由 `GET /project-docs/api/session?id=<sessionId>` 复用 Web 鉴权，返回 `lib/session-context.js` 的视图投影 `{project, gate_cards, human_gate, pending_requests}`；不授予权限、不修改绑定或门禁卡。`HOST_BUILD` 与 `CLIENT_BUILD` 升到 `20261230-2`，包版本 `26.12.30-hotfix.1`。
 
-### 0.38 统一信息库首次使用自动初始化（26.12.31）
+### 0.38 统一信息库首次使用自动初始化（27.01.01）
 
 1. 旧实现只在 `create_resource` / `record_change` / `audit` / `refresh_views` 等写入路径上懒创建 `<storeDir>/kb/`；**只读的 `kb status` / `list` 在空库上不建目录、不建索引**，而公开仓库从不提供含真实基建数据的 `scripts/kb-seed.mjs`，因此其他机器安装插件后既没有库，`scripts/kb-migrate.mjs` 也无法运行；agent 在系统提示里只看到「强制使用 kb」，空库时没有第一步可做。这是「其他机器没自动创建 kb、问 agent 一问三不知」的根因。
 2. `lib/kb.js` 新增并导出 `ensureKbInitialized(storeDir)`：仅当索引/CHANGELOG 不存在时用排他创建写入空 `RESOURCES.json` 与空 `CHANGELOG.md`，返回 `created_index` / `created_changelog`；已有文件（含损坏 JSON）一律不覆盖。`kbStatus` 先调用它，并返回 `initialized`、`empty` 与可执行的 `hint`（空库提示用 `create_resource` 登记已确认事实，没有可信事实不要编造；损坏索引提示人工检查/恢复）。`project_docs`（含只读 `status`）与 `kb` 工具在首次执行时调用初始化；`status` 新增 `kb` 摘要。
 3. `scripts/kb-migrate.mjs` 改为按需动态加载私有种子 `./kb-seed.mjs`，缺失时退出码 2 并给出「空库无需迁移、用 create_resource」说明，不再直接抛模块找不到；`scripts/kb-scan.mjs` 缺库提示同步。初始化只建空库，不搬旧数据，也不以种子替代真实项目事实。
-4. 回归：`test/test-kb.js` 21 项（自动初始化、幂等、不覆盖已有/损坏索引、空库指引）、`test/test-mount.mjs` 46 项（全新 store 首次 `project_docs status` 后 `kb.initialized=true`、`empty=true`、RESOURCES 为空、`kb status` 同样可用）。包版本 `26.12.31`，`HOST_BUILD` 与 `CLIENT_BUILD` 同为 `20261231-1`。
+4. 回归：`test/test-kb.js` 21 项（自动初始化、幂等、不覆盖已有/损坏索引、空库指引）、`test/test-mount.mjs` 46 项（全新 store 首次 `project_docs status` 后 `kb.initialized=true`、`empty=true`、RESOURCES 为空、`kb status` 同样可用）。包版本 `27.01.01`，`HOST_BUILD` 与 `CLIENT_BUILD` 同为 `20270101-1`。
 
 判据：「约束不能由被约束的 agent 自行改写；agent 可提议停用草案，只有人类能启用或删除。」「非只读操作先由 agent 说明任务，再由人类按能力授予限时授权；授权只来自宿主记录的真实选择。」
+
+
+
+### 0.39 异步审批队列（27.01.01，构建 20270101-1）
+
+1. **挂起申请无限期保留。** 移除 `HUMAN_PENDING_TTL_MS` / `pendingTtlMs` 与 `expiresAt`；`prune()` 只清理过期 grant，不再删除 pending。`pending` 只有批准、拒绝、取消或显式 `revoke` 才删除。8/24 小时仍只约束授权有效期。
+2. **持久化与恢复。** `createHumanGate({ stateFile })` 把 pending 以 `{version, pending:{agentId:{...}}}` 写入 `<storeDir>/human-gate-pending.json`（`*.tmp` + fsync + rename）；启动时恢复字段完整且 `status==="pending"` 的条目；文件缺失/损坏/字段不全降级为空队列并告警，不阻断挂载。不持久化 active grant，Host 重启授权仍失效。
+3. **批准后通知原会话，不重放旧调用。** `onChange` 事件在批准/拒绝/取消时触发：存活会话用 `agent.followup` 投递恢复/终止消息并记录 `delivery`；未加载的会话记 `pending_delivery`，由 `agent/created` 补投一次（幂等）；不自动重放被拦截的旧调用。
+4. **人类入口。** 新增 `POST /project-docs/api/human-gate`（沿用 `x-project-docs: 1` 与同源校验）：`{session_id, action:"approve"|"deny"|"cancel", choice:"8h"|"24h", request_id}`；`request_id` 必须匹配当前 pending 的 questionId，否则 409；会话顶部「项目」页展示无限期挂起与批准/拒绝/取消按钮及投递状态。
+5. **回归：** `test/test-human-gate.mjs` 22 项（无限期、持久化恢复、损坏降级、批准/拒绝/取消、投递、HTTP 校验、既有死锁修复）；`test/test-session-context.mjs` 5 项；全量 69 个测试文件通过；ESLint / privacy-scan / session-smoke 通过。
+
+### 0.40 超长授权与辅助模型目标偏离审核（27.01.01，构建 20270101-1）
+
+1. **授权档位 8/24 小时。** `lib/human-gate.js` 用 `HUMAN_TTL_8H` / `HUMAN_TTL_24H` 取代旧的 15/60 分钟常量；原生问题选项改为 `允许 · 8 小时` / `允许 · 24 小时` / `不批准`，聊天码兜底改为 8 小时；`POST /api/human-gate` 的 `choice` 接受 `8h`/`24h`（兼容 `8`/`24`）。`test/test-human-gate.mjs` 22 项同步更新。
+2. **辅助模型定期质询。** 新增 `lib/drift-review.js`：每 `lightEveryTurns`（默认 6）轮轻度质询（主 agent 顺便答是/否）；每 `heavyEveryTurns`（默认 20）轮重度质询（要求主 agent 下一轮先自审是否偏离原始目标，并记录基线消息 id 防止把旧消息当自审）；每 `auditEveryTurns`（默认 10）轮独立审核，由辅助模型读最近对话与目标返回 `{drift, reason, evidence}`。自审观察取会话历史 `deriveMessages()` 的最后一条 assistant 消息（`agent/pre-step` 的 `payload.messages` 只是新认领的 inbox 消息，不含历史）。
+3. **模型来源与降级。** 优先 `ctx.get('auxiliaryModel').select({ id: 'drift-review', defaultModel: 'primary', defaultEffort: 'inherit' })`；不可用时回退主 agent 当前模型；再不可用则跳过并写 `last_error`。模型调用走 `ctx.llm.prepareCall` + `stream`，只读 `text-delta` 与 `finish`；任何错误、超时、无法解析都 fail-open，不误挂起。
+4. **一次性偏离纠正（不等人类）。** 判定偏离后 `driftReview.holdFor` 记录 hold（原因、依据、目标、questionId），经 `agent.steer/followup` 通知主 agent「一次纠正：下一次非只读调用会被拒绝一次，随后自动解除，请回到原始目标继续」。guard 只拒绝**下一次**非只读调用一次并在返回拒绝文案后立即 `driftReview.release(agentId, "guard")`；`agent/pre-step` 遇到残留 hold 直接 `release(id, "step")`，所以没有工具调用也不会跨步挂起；只读工具与 `drift_appeal`/`drift_review`/`request_human_approval`/`trace_report`/`retro_report` 始终放行。主 agent 调用 `project_docs_write → drift_appeal` 提交 `reason`；有模型时立即复审：接受则解除并通知「抗辩成立」，拒绝则置 `last_hold.appeal.status = rejected` 后同样解除（只提醒回到目标），无模型/解析失败记为 `awaiting_human` 并同样解除——任何路径都不会把人或模型卡成死锁。`drift_review` 动作只读返回诊断（含 `last_hold`）。
+5. **人类入口与 UI。** 新增 `POST /project-docs/api/drift-hold`（`{session_id, action:"approve"|"deny", request_id}`，沿用 `x-project-docs: 1` 与同源校验）；`/api/session` 投影 `drift_review` 与 `pending_requests` 的 `drift-hold` 项；`lib/client.js` 在「项目」页渲染偏离挂起卡片与「同意（已回到正轨）/ 确实偏离 · 提醒回到目标」按钮；卡片的 hold 随着一次性释放而消失，若人类随后才点击，路由返回 200 `outcome: "none"` 并提示「该挂起已自动解除」，不再报 409。`decide("approve")` 解除并通知；`decide("deny")` 同样解除（记录 `last_hold.releasedBy = "human-deny"`），只投递一条「确实偏离、请回到原始目标」的提醒——拒绝不是永久封锁。`status.drift_review` 与 `driftReview: false` 开关同步。
+6. **回归：** `test/test-drift-review.mjs` 15 项（状态机、轻/重质询、自审基线、独立审核、一次性拒绝后自动回归、步边界自动解除、抗辩接受/拒绝/无模型均解除、人类异步批准或拒绝均解除、过期卡片 200 none、辅助模型不可用降级、与 humanGate 叠加）；`test/test-session-context.mjs` 6 项；全量 70 个测试文件通过；ESLint / privacy-scan / session-smoke 通过。
+7. **边界与死锁检查：** 真实辅助模型调用未在运行中的 Host 上人工验收（插件当前关闭，需重启加载 20270101-1）；偏离审核是流程纪律辅助，不是 OS 安全边界；挂起状态存内存，Host 重启后不保留。所有 hold 出口（guard 一次性拒绝、下一步边界、抗辩三种结局、人类批准/拒绝、`agent/disposed` 清理）都必然解除，`decide` 对已释放的 hold 返回 `no_hold` 而路由转为 200 `none`；`holdFor` 重置 `appeals` 计数；auxiliaryModel/llm 缺失、模型抛错、返回无法解析只记录 `last_error` 且不挂起。
+
+
+### 0.41 反空转：只读空转也必须被拦住（27.01.01，构建 20270101-1）
+
+1. 实测事故：连续 8 分钟只读调查（成功的 grep / read / run_code 读文件）没有被任何机制拦住。
+2. 根因三处：`classifyCall` 把成功的 `run_code` 算成 `progress`；`noteCall` 只在失败/拒绝/等待够多时触发（只读调用 bad=0）；`guardToolCall` 不检查 `progress.blocked`，中断只发提示不拒绝。
+3. 修法：代码型宿主成功调用只有出现写入迹象或测试通过才算进展；只读 ≥ 6 次且跨度 ≥ 3 分钟且无进展即中断；`guardToolCall` 在中断时真拒绝（`ask_user_question` 与 `retro_report` 为出口）；偏离审核提示词增加「原地打转」判据。
+4. 真进展（写文件 / 写文档 / 测试通过）必须立刻解除中断并清空窗口——旧 `noteCall` 把 progress 记进窗口却保留 `blocked=true`，被拦后真改了东西也永远解不开。
+5. 另修三处「写了但没接线」：`scopedBreaker`（README/DISCIPLINE 写了回退开关，`index.js` 从未读取，分桶永远开启；现观察者与 guard 都读 `config.scopedBreaker === false` → scopeKey 强制为空，退回 0.7.0 全局桶）；`typedEvidence`（同样从未读取；关闭时 `verify_deliverable` 不再按 `deliverable_type` 追加 render/same-size 维度）；`lib/build-info.js` 的 `describeFeatures` 把 `claimGuard` 错写成 `claimsGuard`，status 里认领门禁永远显示开。
+6. 回归：`test/test-progress-budget.mjs` 27 项、`test/test-behaviour-guards.mjs` 29 项、`test/test-build-info.mjs` 7 项、`test/test-mount.mjs` 47 项、`test/test-breaker-guard.mjs` 8 项、全量 70 个测试文件通过。
+
+### 0.42 全仓功能可用性审计修复：把「写了但没生效」的门禁接上（27.01.01，构建 20270101-1）
+
+1. 背景：用户要求「全仓功能可用性审计 + 反空转修复」。六个子 agent 审计后发现一批「代码存在但实际不生效 / 可绕过」的缺陷，按 P0→P1 修复。
+2. P0（门禁失效类）：
+   - **交付物契约未判定**：`lib/behaviour-guards.js` 只 `noteWrite` 记账、从未调用 `deliverableVerdict`，`state.deliverable.warned` 永远不置位（死代码）。现在 `guardToolCall` 在写工具上判定，写满 `minFiles` 个纯报告/数据/文档且无代码文件时拦一次并置 `warned`。
+   - **riskGuard 被嵌套在 claimGuard 内**：`claimGuard:false` 时风险硬拦（他人认领路径 / 覆盖旧稿 / 共享文件）一并消失。现在 `riskGuard` 独立注册，只受 `riskGuard:false` 控制。
+   - **write_doc/append_doc 数字账本 agent.id bug**：`behaviourStateOf(agent.id)` 里 `agent` 是字符串 id，`agent.id` 恒为 undefined，所有会话共用 `anonymous` 账本。改为 `behaviourStateOf(agent)`。
+   - **execution.arguments 为 JSON 字符串时全部门禁静默跳过**：新增 `parseArgs(raw)` 统一解析（对象直通、字符串 JSON.parse、其它 `{}`），替换 `index.js` 里所有对象形态判断。
+   - **`supervisor:false` 连带关掉十几项独立门禁**：旧实现用 `if (supervisorOn) { ... }` 包住 requireDocsBeforeWrite / timeoutGuard / linkGuard / skillGate / circuitBreaker / proofGate / docNeedGate / estimateGate / sleepGuard / askGuard / behaviourGuards 等。现在只关监督提示上下文（`installSupervisorContext`），其余按各自开关。
+3. P1（路由 / 当前 Harness 工具绕过类）：
+   - `POST /api/human-gate`、`POST /api/drift-hold` 的 `request_id` 改为必填：空串 400 `missing_request_id`，不匹配 409；`/api/health` 移到 action header 与同源校验之后且只允许 GET。
+   - 等待纪律 `notePoll` 接线：同一 `job_output` job 轮询 5 次后第 6 次被拦一次（换 job 重新计；`waitPolicy:false` 关闭）。
+   - 新增 `lib/exec-policy.js` 统一提取执行工具命令文本（`command`/`cmd`/`script`/`code`/`script_path`）与写入判定：`fl_bash`、`run_code`、`terminal` 纳入长命令（`BACKGROUND_TOOLS` + `run_code` 专属提示）、睡眠（`setTimeout(..., ms)` 也识别）、窗口状态、断路器分桶（`failureScopeOf`）、重复读去重（只读 `run_code` 不再清空 `seen`）、compiler-first 重读计数（只读 `run_code` 不再 `resetReads`）、风险策略与门禁卡片。
+   - `traceHypothesis` 开关生效：`guardAssistantText` 在 `cfg.trace.enabled === false` 时跳过同一假设去重。
+   - 偏离审核材料补全：`lib/drift-review.js` 新增 `toolActivityOf(events, { scopesOf })`，审核请求带最近 30 次工具调用指纹（只读/写标注）、连续只读次数与跨度分钟；`index.js` 传入会话 `ownEvents` 与 `requiredScopesFor`；`DRIFT_SYSTEM_PROMPT` 已有「原地打转」判据。
+   - 门禁卡片：`readGateCardsSyncResult` 对损坏/形态不对的 `gates.json` 返回 `error`，`index.js` 守卫记一次告警后放行（不再无声当成空卡片）；`gateContextFromTool` 用 `execTextOf` 覆盖 `run_code` 的 `code`。
+   - `lib/kb.js` 生成的 CHANGELOG/项目视图改用当前工具名 `kb → action: "record_change" / "create_resource" / "audit"`。
+4. 文档小项：`RELEASE-27.01.01.md` 的 `choice:"15m"|"60m"` 改为 `"8h"|"24h"`（兼容 `"8"|"24"`）；`environment-facts` 说明改为「只读取前缀判断类型，不返回也不记录令牌正文」。
+5. 回归：`test/test-behaviour-guards.mjs` 32 项、`test/test-mount.mjs` 53 项、`test/test-human-gate.mjs` 22 项、`test/test-drift-review.mjs` 17 项、`test/test-long-command.mjs` 14 项、`test/test-sleep.mjs` 17 项、`test/test-repeat-read.mjs` 16 项、`test/test-circuit-breaker.mjs` 18 项、`test/test-wait-window.mjs` 14 项、`test/test-gate-cards.mjs` 10 项；全量 70 个测试文件通过；ESLint / privacy-scan / `git diff --check` 通过。
+6. 未改 / 已知边界：`test-mount` 把「guard 内部抛错 → 放行」固化为契约（fail-open 是有意设计，humanGate 除外）；`test-doc-tree`/`test-gate-cards-client`/`test-client-poll` 仅做源码字符串断言；会话页仍无自动轮询；`hostedCard` 硬编码「已停用」。已安装副本未同步、插件仍停用，运行中的 Host 尚未加载本轮修复。
+
 
 ## 版本记录
 
@@ -549,4 +601,8 @@ DSH 桌面致命恢复 `sanitizeProfile` 会把 `cordis.patch.yml` 重命名为 
 | 2026-12-29 | v5.3 | 新增 §0.35 门禁卡人类掌控（`26.12.29`）：agent 的 `save_gate_card` 只写停用草案且不可覆盖，`remove_gate_card` 恒拒；人类在项目详情页「门禁卡」子页面新增、编辑、启停、删除；人类路由校验同源面板头，命中提示指向人类入口；新增 `test-gate-cards-client.mjs` 7 项、门禁卡与挂载测试更新，全量 67 个测试文件；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261229-1` | 用户指出 agent 能自行写门禁卡等于绕过门禁；要求门禁卡只能由人类掌控 |
 | 2026-12-30 | v5.5 | 新增 §0.37（`26.12.30-hotfix.1`）：`conversation.view` 会话顶部「项目」标签页 + `GET /api/session` + `lib/session-context.js`；侧栏移除门禁卡；挂起申请保留 24 小时、授权仍从回答时刻起算；`test/test-session-context.mjs` 5 项、`test/test-human-gate.mjs` 13 项；构建升到 `20261230-2` | 用户指出侧栏项目文档页过臃肿，要求会话顶部按轨迹/统计同款展示当前项目、门禁卡、生效授权与挂起申请，且离开回来后能处理 |
 | 2026-12-30 | v5.4 | 新增 §0.36 任务级人工授权（`26.12.30`）：`lib/human-gate.js` 改为 `request_human_approval` + 原生 `ask_user_question` 三选项（15/60 分钟/拒绝），按 `edit`/`shell`/`docs`/`coordinate` 能力授权、只存内存并按宿主真实回答校验；`compress`/`decompress` 回归只读白名单；`test/test-human-gate.mjs` 12 项、门禁卡测试 8 项；撤回 `v26.12.28-hotfix.1`、`v26.12.29` 的 GitHub Release（对应 tag 亦已删除）；`HOST_BUILD` / `CLIENT_BUILD` 升到 `20261230-1` | 用户实测逐次确认码太难用，明确要求改为任务级人工授权并关闭 `humanGate` 直至新版可用 |
-| 2026-12-31 | v5.6 | 新增 §0.38（`26.12.31`）：`ensureKbInitialized` 在首次 `project_docs` / `kb` 调用时建空索引与空 CHANGELOG，`kbStatus` 增 `initialized` / `empty` / 提示，`kb-migrate` 缺私有种子时优雅退出 2，README 增空库指引与任务级授权文案；`test-kb` 21 项、`test-mount` 46 项；构建 `20261231-1` | 用户报告其他机器安装后没有自动创建 kb、agent 对 kb 一问三不知；深查根因是公开包无迁移种子且只读调用不初始化 |
+| 2027-01-01 | v5.6 | 新增 §0.38（`27.01.01`）：`ensureKbInitialized` 在首次 `project_docs` / `kb` 调用时建空索引与空 CHANGELOG，`kbStatus` 增 `initialized` / `empty` / 提示，`kb-migrate` 缺私有种子时优雅退出 2，README 增空库指引与任务级授权文案；`test-kb` 21 项、`test-mount` 46 项；构建 `20270101-1` | 用户报告其他机器安装后没有自动创建 kb、agent 对 kb 一问三不知；深查根因是公开包无迁移种子且只读调用不初始化 |
+| 2027-01-01 | v5.7 | 新增 §0.39（`27.01.01`，构建 `20270101-1`）：异步审批队列——挂起申请无限期保留并持久化到 `human-gate-pending.json`、Host 重启恢复、批准/拒绝/取消经 `agent.followup` 通知原会话、新增 `POST /api/human-gate` 与项目页按钮；`test/test-human-gate.mjs` 22 项；全量 69 个测试文件通过 | 用户指出 24 小时挂起与前台等待使 humanGate 变成必须盯屏，无法睡觉；要求改成可睡眠的异步审批 |
+| 2027-01-01 | v5.8 | 新增 §0.40（`27.01.01`，构建 `20270101-1`）：授权档位改为 8/24 小时；新增辅助模型目标偏离审核（轻/重质询、独立审核、一次性偏离纠正、抗辩、人类异步审批路由、UI 卡片与 fail-open 降级）；默认阈值 6/20/10；`test/test-drift-review.mjs` 15 项；全量 70 个测试文件通过 | 用户要求超长授权（睡觉不必每小时醒）并落地 handoff 的辅助模型审核；随后要求默认 6/20/10 且偏离后不等待人类、自动回归正轨 |
+| 2027-01-01 | v5.9 | 新增 §0.41（`27.01.01`，构建 `20270101-1`）：反空转——成功的只读 `run_code`/`pwsh` 不再算进展，只读 ≥6 次且跨度 ≥3 分钟且无进展即硬中断，`guardToolCall` 在中断时真拒绝（`ask_user_question` 与 `retro_report` 为出口），偏离审核提示词增加「原地打转」判据；`test/test-progress-budget.mjs` 27 项、`test/test-behaviour-guards.mjs` 29 项；全量 70 个测试文件通过 | 用户实测 8 分钟只读空转未被任何机制拦住 |
+| 2027-01-01 | v5.10 | 新增 §0.42（`27.01.01`，构建 `20270101-1`）：全仓功能可用性审计修复——交付物契约接线、riskGuard 独立、数字账本按 agent 隔离、arguments 字符串兼容、`supervisor:false` 只关监督提示；`/api/human-gate` 与 `/api/drift-hold` 的 request_id 必填、`/api/health` 只读 GET 且过鉴权；`notePoll` 轮询接线；新增 `lib/exec-policy.js` 让 `fl_bash`/`run_code` 不再绕过长命令/睡眠/重读/断路器分桶；`traceHypothesis` 开关生效；偏离审核带工具调用指纹与耗时；损坏 gates.json 告警；kb 旧工具名更新 | 六个子 agent 审计发现「写了但没生效 / 可绕过」的缺陷 |

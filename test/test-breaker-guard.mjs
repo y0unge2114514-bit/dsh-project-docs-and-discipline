@@ -108,6 +108,11 @@ test('index.js: guard 与观察者都把 scopeKey 传给 breakerOf / noteFailure
   assert.match(indexSource, /isSoftFailure\(/)
 })
 
+test('scopedBreaker: false 时 scopeKey 强制为空（全局桶），开关真的被读取', () => {
+  assert.match(indexSource, /scopedBreaker/)
+  assert.match(indexSource, /scopedBreaker === false/)
+})
+
 test('index.js: 系统提示会列出该 agent 所有被触发的桶', () => {
   assert.match(indexSource, /breakerEntriesOf\(agentId\)/)
 })

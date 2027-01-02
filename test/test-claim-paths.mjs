@@ -109,8 +109,12 @@ await test('list_claims 输出 paths 与 machineReadable（旧认领缺 paths �
 await test('index.js: claim_work 把 paths 传给 store，list_claims 标注 machineReadable', async () => {
   assert.match(indexSource, /paths:\s*input\.paths/)
   assert.match(indexSource, /normalizeClaimPaths\(claim\)/)
-  assert.match(indexSource, /machineReadable/)
-  assert.match(indexSource, /paths:\s*\{[\s\S]{0,200}type:\s*'array'/)
+  const { WRITE_TOOL_PARAMETERS } = await import('../lib/tool-schema.js')
+  const { renderReadOutput } = await import('../lib/tool-render.js')
+  assert.equal(WRITE_TOOL_PARAMETERS.properties.paths.type, 'array')
+  const render = paths => renderReadOutput({ action: 'list_claims', project: 'demo', claims: [{ paths, scope: 'out/' }] })
+  assert.ok(render(['out/**']).includes('机读范围：out/**'))
+  assert.ok(render(undefined).includes('机读范围：未填'))
 })
 
 await test('index.js: claim guard 调 classifyRisk，hard 才拒、soft 放行', async () => {

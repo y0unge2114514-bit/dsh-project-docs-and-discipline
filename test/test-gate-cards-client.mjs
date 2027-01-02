@@ -175,6 +175,8 @@ globalThis.window = {
     },
   },
   location: { origin: 'http://localhost:2557' },
+  setTimeout,
+  clearTimeout,
   confirm: () => true,
 }
 globalThis.fetch = (...args) => activeHandler(...args)

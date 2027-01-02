@@ -48,6 +48,18 @@ const plugin = spec.factory((name) => {
 })
 
 const nextPollDelay = plugin.__test?.nextPollDelay
+await test('列表回包按最新选择定位，项目消失才回退', () => {
+  const { selectionAfterRefresh } = plugin.__test
+  const projects = [{ id: 'old' }, { id: 'new' }]
+  assert.equal(selectionAfterRefresh(projects, 'new'), 'new')
+  assert.equal(selectionAfterRefresh(projects, 'missing'), 'old')
+  assert.equal(selectionAfterRefresh([], 'old'), null)
+})
+await test('详情与选择不一致时不展示旧数据或旧错误', () => {
+  const state = { projectId: 'old', data: { docs: {} }, error: 'old', loading: false }
+  assert.equal(plugin.__test.detailForSelection(state, 'old'), state)
+  assert.deepEqual(plugin.__test.detailForSelection(state, 'new'), { data: null, error: null, loading: true })
+})
 const pollsLeft = plugin.__test?.pollsLeft
 const needsBackoff = plugin.__test?.needsBackoff
 const jobVerdict = plugin.__test?.jobVerdict
@@ -117,6 +129,213 @@ await test('jobVerdict：把 /api/jobs 的任务状态翻成「还在跑 / 成�
   assert.deepEqual(jobVerdict({ status: 'done', ok: false }), { done: true, failed: true }, 'done 但 ok:false 也是失败')
   assert.deepEqual(jobVerdict(null), { done: true, failed: true }, '拿不到任务不能当成还在跑（否则永远转圈）')
   assert.deepEqual(jobVerdict({}), { done: true, failed: true })
+})
+
+/** 用可控 fetch / React 替身重新载入 client.js，断言请求协调的真实行为。 */
+function loadClient({ fetchImpl, windowStub, reactStub }) {
+  let loaded = null
+  const win = windowStub ?? { location: { origin: 'http://localhost' }, setTimeout, clearTimeout }
+  new Function('window', 'fetch', source)({ ...win, __ModuleLoader__: { load(options) { loaded = options } } }, fetchImpl)
+  return loaded.factory((name) => {
+    if (name === 'react') return reactStub ?? { createElement: () => null, useCallback: (fn) => fn, useEffect: () => {} }
+    throw new Error(`client.js 请求了未预期的模块：${name}`)
+  })
+}
+
+function jsonResponse(body) {
+  return { ok: true, status: 200, json: async () => body }
+}
+
+await test('createLatestSeq：旧读回序列不会覆盖新状态', () => {
+  const seq = plugin.__test.createLatestSeq()
+  const first = seq.next()
+  const second = seq.next()
+  assert.equal(first, 1)
+  assert.equal(second, 2)
+  assert.equal(seq.isLatest(first), false, '迟到的旧响应必须被丢弃')
+  assert.equal(seq.isLatest(second), true)
+})
+
+await test('createActionLock：同步互斥，释放后可再次获取', () => {
+  const lock = plugin.__test.createActionLock()
+  assert.equal(lock.acquire(), true)
+  assert.equal(lock.acquire(), false, '同一渲染帧内的第二次点击必须被挡住')
+  lock.release()
+  assert.equal(lock.acquire(), true)
+  lock.release()
+})
+
+await test('apiGet：同一在途 GET 只发一次，结束后不缓存旧值', async () => {
+  const calls = []
+  let seqNo = 0
+  const client = loadClient({
+    fetchImpl: async (url) => {
+      calls.push(url)
+      seqNo += 1
+      return jsonResponse({ ok: true, seq: seqNo })
+    },
+  })
+  const [first, second] = await Promise.all([client.__test.apiGet('state'), client.__test.apiGet('state')])
+  assert.equal(calls.length, 1, `并发同 URL 请求应合并为 1 次，实际 ${calls.length}`)
+  assert.equal(calls[0], 'http://localhost/project-docs/api/state')
+  assert.deepEqual(first, second)
+  assert.equal(client.__test.inflightGetCount(), 0, '请求结束后必须释放在途表')
+  await client.__test.apiGet('state')
+  assert.equal(calls.length, 2, '后续新请求不应命中永久缓存')
+})
+
+await test('无响应请求超时后释放合并表，写请求不自动重试', async () => {
+  let calls = 0
+  const client = loadClient({
+    windowStub: { location: { origin: 'http://localhost' }, setTimeout: fn => setTimeout(fn, 5), clearTimeout },
+    fetchImpl: (url, { signal }) => new Promise((resolve, reject) => {
+      calls++
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }),
+  }).__test
+  await assert.rejects(client.apiGet('state'), /超时/)
+  assert.equal(client.inflightGetCount(), 0)
+  await assert.rejects(client.apiPost('doc', {}), /确认/)
+  assert.equal(calls, 2)
+})
+
+await test('托管面板隐藏时暂停，同步期间不重叠，卸载后不再调度', async () => {
+  let timer, visible, done, count = 0
+  const doc = { hidden: false, addEventListener: (_, cb) => { visible = cb }, removeEventListener: () => { visible = null } }
+  const clock = { setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null } }
+  const stop = plugin.__test.watchMandate(() => { count++; return new Promise(resolve => { done = resolve }) }, doc, clock)
+  assert.equal(count, 0)
+  doc.hidden = true
+  visible()
+  assert.equal(timer, null)
+  doc.hidden = false
+  visible()
+  visible()
+  assert.equal(count, 1)
+  stop()
+  done()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(timer, null)
+  assert.equal(visible, null)
+})
+
+await test('托管表单只提交当前会话、原授权和受限路径', () => {
+  const fields = { goal: '测试', paths: 'lib, test', minutes: '10', steps: '20', failures: '2' }
+  const body = plugin.__test.mandateStart('s1', 'demo', { grantId: 'g', expiresAt: 1000000 }, fields, 1000)
+  assert.deepEqual(body.paths, ['lib', 'test'])
+  assert.deepEqual(body.scopes, ['edit'])
+  assert.equal(body.session_id, 's1')
+  assert.equal(body.grantId, 'g')
+  assert.equal(body.until, 601000)
+  assert.equal(body.nestedEdit, false)
+  const grant = { grantId: 'g', scopes: ['shell', 'edit'], expiresAt: 1000000 }
+  assert.equal(plugin.__test.mandateStart('s1', 'demo', grant, fields, 1000, 'g').nestedEdit, true)
+  assert.equal(plugin.__test.mandateStart('s1', 'demo', grant, fields, 1000, 'old').nestedEdit, false)
+})
+
+await test('SessionProjectView：托管暂停携带会话和版本并防止重复提交', async () => {
+  const calls = []
+  const reactStub = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== true) }
+    },
+    useState(initial) {
+      const slot = reactStub.__slot++
+      if (slot === 0) {
+        return [{
+          loading: false,
+          error: null,
+          data: {
+            human_gate: { enabled: true, installed: true, pending_task: null, active_grant: null, delivery: null },
+            project: null, session_id: 's1', mandate: { status: 'running', revision: 'r1', files: ['src/visible.js'], paths: ['src'] },
+            pending_requests: [{ kind: 'human-grant', id: 'q-1', goal: 'g', plan: 'p', scopes: ['edit'] }],
+          },
+        }, () => {}]
+      }
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useCallback(fn) { return fn },
+    useEffect() {},
+    __slot: 0,
+  }
+  const client = loadClient({
+    reactStub,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init?.method ?? 'GET', body: init?.body })
+      if (init?.method === 'POST') return jsonResponse({ ok: true, outcome: 'approved' })
+      return jsonResponse({ ok: true, pending_requests: [] })
+    },
+  })
+  const tree = client.__test.SessionProjectView({ t: (key) => key, sessionId: 's1' })
+  const buttons = []
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === 'button' && typeof node.props.onClick === 'function') buttons.push(node)
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(tree)
+  assert.ok(JSON.stringify(tree).includes('src/visible.js'))
+  const pause = buttons.find(node => node.children.includes('sv.m.pause'))
+  assert.ok(pause)
+  pause.props.onClick()
+  pause.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  const posts = calls.filter(c => c.method === 'POST')
+  assert.equal(posts.length, 1)
+  assert.ok(posts[0].url.endsWith('/api/mandate'))
+  assert.deepEqual(JSON.parse(posts[0].body), { action: 'pause', session_id: 's1', revision: 'r1' })
+})
+
+await test('SessionProjectView：同一帧连点批准只发一次 human-gate POST', async () => {
+  const calls = []
+  const reactStub = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== true) }
+    },
+    useState(initial) {
+      const slot = reactStub.__slot++
+      if (slot === 0) {
+        return [{
+          loading: false,
+          error: null,
+          data: {
+            human_gate: { enabled: true, installed: true, pending_task: null, active_grant: null, delivery: null },
+            project: null,
+            pending_requests: [{ kind: 'human-grant', id: 'q-1', goal: 'g', plan: 'p', scopes: ['edit'] }],
+          },
+        }, () => {}]
+      }
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useCallback(fn) { return fn },
+    useEffect() {},
+    __slot: 0,
+  }
+  const client = loadClient({
+    reactStub,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init?.method ?? 'GET' })
+      if (init?.method === 'POST') return jsonResponse({ ok: true, outcome: 'approved' })
+      return jsonResponse({ ok: true, pending_requests: [] })
+    },
+  })
+  const tree = client.__test.SessionProjectView({ t: (key) => key, sessionId: 's1' })
+  const buttons = []
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === 'button' && typeof node.props.onClick === 'function') buttons.push(node)
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(tree)
+  assert.ok(buttons.length >= 4, `应渲染 8h/24h/拒绝/取消按钮，实际 ${buttons.length}`)
+  const approve = buttons.find(node => node.children.includes('sv.approve8h'))
+  assert.ok(approve)
+  approve.props.onClick()
+  approve.props.onClick()
+  await new Promise((resolve) => setImmediate(resolve))
+  const posts = calls.filter((c) => c.method === 'POST')
+  assert.equal(posts.length, 1, `连点两次应只发一次 POST，实际 ${posts.length}`)
+  assert.equal(posts[0].url, 'http://localhost/project-docs/api/human-gate')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

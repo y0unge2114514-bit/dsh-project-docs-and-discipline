@@ -108,6 +108,8 @@ function fakeCtx({ agent, session }) {
 const baseConfig = {
   disciplineGuard: false, projectBinding: false, planGate: false,
   requireDocsBeforeWrite: false, skillGate: false, supervisor: false,
+  // supervisor:false 现在只关监督提示；本测试只测认领与风险，显式关掉其余门禁
+  grillGate: false, behaviourGuards: false,
 }
 const editExecution = (id, root, file) => ({
   agent: { id },

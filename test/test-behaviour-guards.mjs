@@ -71,6 +71,39 @@ await test('normalizeBehaviourConfig: 单模块开关与 normalize 透传', () =
   assert.equal(config.attempt.enabled, true, '未关闭的模块保持启用')
 })
 
+await test('normalizeBehaviourConfig: 二次归一（index.js 实际调用形状）不丢开关和阈值', () => {
+  const once = normalizeBehaviourConfig({
+    progressBudget: false,
+    traceHypothesis: false,
+    waitPolicy: false,
+    grillGate: false,
+    contractFirst: false,
+    numberLedger: false,
+    deliverableMinFiles: 2,
+  })
+  const twice = normalizeBehaviourConfig(once)
+  assert.deepEqual(twice, once, '归一化结果必须幂等')
+  assert.equal(twice.progress.enabled, false)
+  assert.equal(twice.trace.enabled, false)
+  assert.equal(twice.wait.enabled, false)
+  assert.equal(twice.grill.enabled, false)
+  assert.equal(twice.contract.enabled, false)
+  assert.equal(twice.numbers.enabled, false)
+  assert.equal(twice.deliverable.minFiles, 2, '自定义阈值不能被重置为 5')
+
+  const allOff = normalizeBehaviourConfig(normalizeBehaviourConfig({ behaviourGuards: false, deliverableMinFiles: 3 }))
+  for (const key of NINE) assert.equal(allOff[key].enabled, false, `总开关在二次归一后仍须关掉 ${key}`)
+  assert.equal(allOff.deliverable.minFiles, 3)
+
+  // 接线级：用二次归一的配置真的按阈值 2 拦下第 3 个报告文件
+  let state = initialBehaviourState()
+  for (const name of ['a.md', 'b.md']) {
+    state = observeToolResult({ state, toolName: 'write', args: { file_path: name }, text: 'ok', failed: false })
+  }
+  const blocked = guardToolCall({ state, toolName: 'write', args: { file_path: 'c.md' }, config: twice })
+  assert.ok(typeof blocked.block === 'string' && blocked.block.includes('没有一个是代码文件'), '二次归一后阈值 2 应生效')
+})
+
 // ---------- initialBehaviourState ----------
 
 await test('initialBehaviourState: 七个状态键与空值', () => {
@@ -236,6 +269,20 @@ await test('guardAssistantText: 同一条复盘的假设重复提交被拒', () 
   assert.ok(second.block.includes('你已经提交过'), '第二次同一假设应被识别为重复')
 })
 
+await test('guardAssistantText: traceHypothesis:false 时不按假设去重（开关真的生效）', () => {
+  let progress = initialBehaviourState().progress
+  for (let i = 0; i < 6; i += 1) progress = progressBudget.noteCall(progress, 'failure', '').state
+  const state = { ...initialBehaviourState(), progress }
+  const text = '结论是 lib/a.js:10 的缓存没刷新'
+  const first = guardAssistantText({ state, text, config: {} })
+  const second = guardAssistantText({ state: first.state, text, config: {} })
+  assert.ok(second.block.includes('你已经提交过'), '默认应识别重复假设')
+  const offFirst = guardAssistantText({ state, text, config: { traceHypothesis: false } })
+  const offSecond = guardAssistantText({ state: offFirst.state, text, config: { traceHypothesis: false } })
+  assert.ok(offSecond.block.includes('无进展预算'), '关掉去重后仍要求交复盘，但不再以重复假设拒绝')
+  assert.ok(!offSecond.block.includes('你已经提交过'))
+})
+
 await test('guardToolCall: 含 SW_MAXIMIZE 的 shell 调用被拒', () => {
   const result = guardToolCall({
     state: initialBehaviourState(),
@@ -296,6 +343,96 @@ await test('guardDocumentNumbers: behaviourGuards 关掉后放行', () => {
   const state = { ...initialBehaviourState(), numbers }
   const result = guardDocumentNumbers({ state, text: '共写 189 页', config: { behaviourGuards: false } })
   assert.equal(result.block, undefined)
+})
+
+await test('交付物契约：写满 5 个报告文件后下一次写被拦一次，且只拦一次', () => {
+  let state = initialBehaviourState()
+  for (const name of ['a.md', 'b.csv', 'c.txt', 'd.html', 'e.json']) {
+    state = observeToolResult({ state, toolName: 'write', args: { file_path: name, content: 'x' }, text: 'ok', failed: false, refused: false })
+  }
+  assert.equal(state.deliverable.files, 5, '前置：应已记录 5 个报告文件')
+  const cfg = { grillGate: false }
+  const blocked = guardToolCall({ state, toolName: 'write', args: { file_path: 'f.md', content: 'x' }, config: cfg })
+  assert.ok(typeof blocked.block === 'string' && blocked.block.includes('没有一个是代码文件'), '应拦下一次写并点名没有代码文件')
+  const after = blocked.state ?? state
+  assert.equal(after.deliverable.warned, true, '拦过一次后应置 warned')
+  const second = guardToolCall({ state: after, toolName: 'write', args: { file_path: 'g.md', content: 'x' }, config: cfg })
+  assert.equal(second.block, undefined, '只拦一次')
+  const read = guardToolCall({ state, toolName: 'read', args: { file_path: 'a.md' }, config: cfg })
+  assert.equal(read.block, undefined, '只读调用不该被交付物契约拦')
+  // 有一个代码文件后永不拦
+  let withCode = state
+  withCode = observeToolResult({ state: withCode, toolName: 'write', args: { file_path: 'lib/x.js', content: 'x' }, text: 'ok', failed: false, refused: false })
+  assert.equal(guardToolCall({ state: withCode, toolName: 'write', args: { file_path: 'h.md' }, config: cfg }).block, undefined)
+})
+
+await test('等待纪律：同一 job 轮询 5 次后，第 6 次调用被拦（notePoll 接线）', () => {
+  let state = initialBehaviourState()
+  for (let i = 0; i < 5; i += 1) {
+    state = observeToolResult({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, text: 'running', failed: false, refused: false })
+  }
+  assert.equal(state.wait.jobId, 'job-9', '应记录被轮询的 job')
+  assert.equal(state.wait.polls, 5)
+  const blocked = guardToolCall({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, config: {} })
+  assert.ok(typeof blocked.block === 'string' && blocked.block.includes('轮询'), '第 6 次轮询应被拦：' + JSON.stringify(blocked.block))
+  // 换一个 job 不受影响
+  const other = guardToolCall({ state, toolName: 'job_output', args: { job_id: 'job-other', wait: false }, config: {} })
+  assert.equal(other.block, undefined, '别的 job 不应被前一个 job 的轮询计数拦住')
+  // waitPolicy:false 关掉后放行
+  const off = guardToolCall({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, config: { waitPolicy: false } })
+  assert.equal(off.block, undefined, 'waitPolicy:false 应关掉这条')
+})
+
+await test('等待纪律：非阻塞轮询被别的工具打断后计数清零，不永久累计', () => {
+  let state = initialBehaviourState()
+  for (let i = 0; i < 5; i += 1) {
+    state = observeToolResult({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, text: 'running', failed: false })
+  }
+  assert.equal(state.wait.polls, 5)
+  // 去干别的（含一次短阻塞等待），连续性被打断
+  state = observeToolResult({ state, toolName: 'read', args: { file_path: 'a.md' }, text: 'ok', failed: false })
+  assert.equal(state.wait.polls, undefined, '穿插别的工具后轮询计数应清零')
+  state = observeToolResult({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: true, timeout_ms: 5000 }, text: 'done', failed: false })
+  assert.equal(state.wait.polls, undefined, '阻塞等待不消费非阻塞轮询计数')
+  const again = guardToolCall({ state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, config: {} })
+  assert.equal(again.block, undefined, '重新轮询同一个 job 应从 1 开始，不该立刻被拦')
+
+  // 被拦一次后计数归零，下一次轮询放行
+  let againState = initialBehaviourState()
+  for (let i = 0; i < 5; i += 1) {
+    againState = observeToolResult({ state: againState, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, text: 'running', failed: false })
+  }
+  const blocked = guardToolCall({ state: againState, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, config: {} })
+  assert.ok(typeof blocked.block === 'string')
+  assert.equal(blocked.state.wait.polls, 0, '拦一次后计数必须归零')
+  const afterReset = observeToolResult({ state: blocked.state, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, text: 'running', failed: false })
+  assert.equal(afterReset.wait.polls, 1)
+  assert.equal(guardToolCall({ state: afterReset, toolName: 'job_output', args: { job_id: 'job-9', wait: false }, config: {} }).block, undefined)
+})
+
+await test('observeToolResult: 失败的写入不记进交付物账本', () => {
+  let state = initialBehaviourState()
+  for (let i = 0; i < 6; i += 1) {
+    state = observeToolResult({ state, toolName: 'write', args: { file_path: `report-${i}.md` }, text: 'sandbox denied', failed: true })
+  }
+  assert.equal(state.deliverable.files, 0, '失败写入不该算交付文件')
+  assert.equal(state.deliverable.reportFiles, 0)
+  const blocked = guardToolCall({ state, toolName: 'write', args: { file_path: 'next.md' }, config: { grillGate: false, progressBudget: false } })
+  assert.equal(blocked.block, undefined, '失败写入不该触发交付物契约拦截')
+
+  const ok = observeToolResult({ state, toolName: 'write', args: { file_path: 'good.md' }, text: 'ok', failed: false })
+  assert.equal(ok.deliverable.files, 1, '成功写入仍正常记账')
+})
+
+await test('guardToolCall: 无进展中断时拒绝继续调用（不是只发提示）', () => {
+  let progress = initialBehaviourState().progress
+  for (let i = 0; i < 6; i += 1) progress = progressBudget.noteCall(progress, 'read', new Date(Date.UTC(2027, 0, 1, 9, 0, i * 60)).toISOString()).state
+  assert.equal(progress.blocked, true, '前置：应已阻塞')
+  const state = { ...initialBehaviourState(), progress }
+  const result = guardToolCall({ state, toolName: 'run_code', args: { code: 'fs.readFileSync("a")' }, config: {} })
+  assert.ok(typeof result.block === 'string' && result.block.includes('无进展'), '应返回无进展拒绝说明')
+  const exit = guardToolCall({ state, toolName: 'ask_user_question', args: { questions: [] }, config: {} })
+  assert.equal(exit.block, undefined, 'ask_user_question 必须始终可用（交回人类的出口）')
 })
 
 await test('guardAssistantText: 正常文本放行', () => {

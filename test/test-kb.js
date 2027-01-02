@@ -186,6 +186,61 @@ await test('修订号 CAS：并发意图冲突被拒绝并给出最新值', asyn
   }
 })
 
+await test('连续写入仅解析新增不可变流水，生成表保留所有修订', async () => {
+  const { dir, cleanup } = await tempStore()
+  const original = fs.readFile
+  try {
+    await seedCache(dir)
+    const paths = kbPaths(dir)
+    let reads = 0
+    fs.readFile = (file, ...args) => {
+      if (path.dirname(file) === paths.changes) reads++
+      return original(file, ...args)
+    }
+    for (let i = 1; i <= 8; i++) {
+      await recordChange(dir, { key: 'cache.vps.disk', value: `${i}G`, author: AUTHOR, reason: `更新磁盘空间测试用例 ${i}` })
+    }
+    assert.equal(reads, 8)
+    const text = await original(paths.changelog, 'utf8')
+    for (let i = 1; i <= 9; i++) assert.ok(text.includes(`| r${i} |`))
+  } finally {
+    fs.readFile = original
+    await cleanup()
+  }
+})
+
+await test('Windows 锁文件临时 EPERM 可重试，持续 EPERM 则保留原错误', async () => {
+  if (process.platform !== 'win32') return
+  const { dir, cleanup } = await tempStore()
+  await seedCache(dir)
+  const { lock } = kbPaths(dir)
+  const open = fs.open
+  const failure = Object.assign(new Error('test lock open EPERM'), { code: 'EPERM' })
+  let attempts = 0
+  let persistent = false
+  fs.open = async (file, flags, ...rest) => {
+    if (file === lock && flags === 'wx') {
+      attempts++
+      if (persistent || attempts === 1) throw failure
+    }
+    return open(file, flags, ...rest)
+  }
+  try {
+    const change = value => recordChange(dir, { key: 'cache.vps.disk', value, author: AUTHOR, reason: '模拟 Windows 锁文件短暂不可用' })
+    await change('38G')
+    assert.equal(attempts, 2)
+    persistent = true
+    attempts = 0
+    await assert.rejects(change('37G'), error => error === failure)
+    assert.ok(attempts > 1 && attempts <= 10, '持续 EPERM 只允许有限次数重试')
+    const { resource } = await getResource(dir, { key: 'cache.vps.disk' })
+    assert.equal(resource.revision, 2)
+  } finally {
+    fs.open = open
+    await cleanup()
+  }
+})
+
 await test('并发写同一资源：修订号单调、内容不被撕裂', async () => {
   const { dir, cleanup } = await tempStore()
   try {
@@ -292,8 +347,21 @@ await test('项目视图：本项目条目 + 别处 critical 条目', async () =
     assert.equal(view.mine[0].value, '40G')
     assert.deepEqual(view.critical_elsewhere.map((row) => row.key), ['port.example-9000'])
 
-    const written = await refreshAllViews(dir, ['proj-gateway', 'proj-ops'])
+    const original = fs.readFile
+    let reads = 0
+    let written
+    try {
+      fs.readFile = (...args) => {
+        if (path.basename(args[0]) === 'RESOURCES.json') reads++
+        return original(...args)
+      }
+      written = await refreshAllViews(dir, ['proj-gateway', 'proj-ops'])
+    } finally { fs.readFile = original }
+    assert.equal(reads, 1)
     assert.equal(written.length, 2)
+    const first = JSON.parse(await fs.readFile(written[0], 'utf8'))
+    assert.deepEqual(first.mine, view.mine)
+    assert.deepEqual(first.critical_elsewhere, view.critical_elsewhere)
     const text = renderViewMarkdown(view)
     assert.match(text, /cache\.vps\.disk/)
     assert.match(text, /40G/)

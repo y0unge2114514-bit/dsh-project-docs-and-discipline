@@ -34,6 +34,11 @@ test('功能开关按真实值显示开/关，没配置时按默认开', () => {
   assert.match(empty, /项目归属确认：开/)
 })
 
+test('认领门禁开关读 claimGuard（不是 claimsGuard）', () => {
+  assert.match(describeFeatures({ claimGuard: false }), /认领门禁：关/)
+  assert.match(describeFeatures({ claimGuard: true }), /认领门禁：开/)
+})
+
 test('构建号对照只在两边都有值时才判定', () => {
   assert.equal(buildMismatch('20261130-1', '20261130-1'), 'match')
   assert.equal(buildMismatch('20261128-2', '20261130-1'), 'mismatch')

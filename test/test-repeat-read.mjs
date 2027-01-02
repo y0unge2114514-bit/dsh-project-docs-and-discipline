@@ -55,6 +55,15 @@ await test('跑过任何命令都算「可能变了」', async () => {
   assert.equal(decide(state, 'a.js').block, false)
 })
 
+await test('只读的 run_code 不清空去重记录；带写操作的 run_code 才清空', async () => {
+  let state = initialRepeatState()
+  state = read(state, 'a.js', 'x')
+  state = observeRepeatResult(state, { tool: 'run_code', args: { code: 'const fs = require("fs"); fs.readFileSync("a.js")' }, text: 'x' })
+  assert.equal(decide(state, 'a.js').block, true, '只读 run_code 不应解除重复读拦截')
+  state = observeRepeatResult(state, { tool: 'run_code', args: { code: 'fs.writeFileSync("a.js", "y")' }, text: 'ok' })
+  assert.equal(decide(state, 'a.js').block, false, '写文件的 run_code 应解除')
+})
+
 await test('从没读过的文件不拦', async () => {
   const state = initialRepeatState()
   assert.equal(decide(state, 'b.js').block, false)

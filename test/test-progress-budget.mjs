@@ -11,8 +11,51 @@ import {
   passingTest,
 } from '../lib/progress-budget.js'
 
+import { initialBehaviourState, observeToolResult } from '../lib/behaviour-guards.js'
+
 let passed = 0
 let failed = 0
+
+await test('交叠和包含的问答按区间并集扣时', () => {
+  for (const intervals of [[[100, 700], [400, 1000]], [[400, 700], [100, 1000]]]) {
+    let state = initialBehaviourState()
+    const read = s => observeToolResult({ state, toolName: 'read', now: new Date(s * 1000).toISOString() })
+    for (let i = 0; i < 5; i++) state = read(i)
+    for (const [start, end] of intervals) state = observeToolResult({ state, toolName: 'ask_user_question', waitStartedAt: start * 1000, now: new Date(end * 1000).toISOString() })
+    assert.equal(read(1079).progress.blocked, false)
+    assert.equal(read(1080).progress.blocked, true)
+  }
+})
+
+await test('人工等待只扣除实测等待时长，不清除已有空转', () => {
+  let state = initialBehaviourState()
+  const read = ms => observeToolResult({ state, toolName: 'read', now: new Date(ms).toISOString() })
+  for (let i = 0; i < 5; i++) state = read(i * 1000)
+  state = observeToolResult({ state, toolName: 'ask_user_question', now: new Date(605000).toISOString(), waitStartedAt: 5000 })
+  assert.equal(read(605001).progress.blocked, false)
+  assert.equal(read(779999).progress.blocked, false)
+  assert.equal(read(780000).progress.blocked, true)
+})
+await test('可信新请求隔离未阻塞窗口，同请求和未知来源不清窗', () => {
+  let state = initialBehaviourState()
+  const read = (requestId, ms) => observeToolResult({ state, requestId, toolName: 'read', now: new Date(ms).toISOString() })
+  for (let i = 0; i < 5; i++) state = read('first', i)
+  assert.equal(read('second', 180000).progress.window.length, 1)
+  assert.equal(read(undefined, 180000).progress.blocked, true)
+  state = read('first', 180000)
+  assert.equal(state.progress.blocked, true)
+  assert.equal(read('second', 180001).progress.blocked, true)
+})
+
+await test('人工问答成功或超时都不计作工具空转', () => {
+  const state = initialBehaviourState()
+  for (const failed of [true, false]) {
+    const next = observeToolResult({ state, toolName: 'ask_user_question', failed })
+    assert.deepEqual(next.progress, state.progress)
+  }
+})
+
+
 
 async function test(name, fn) {
   try {
@@ -81,10 +124,30 @@ await test('中间有推进就不中断', () => {
 
 await test('窗口里无效动作不够多也不中断', () => {
   let state = emptyBudget()
-  for (const category of ['failure', 'read', 'read', 'read', 'read', 'read', 'read', 'read']) {
+  for (const category of ['failure', 'read', 'read', 'read', 'read']) {
     state = noteCall(state, category).state
   }
   assert.equal(state.blocked, false)
+})
+
+await test('3 分钟内读 6 个文件不算空转（正常调查）', () => {
+  let state = emptyBudget()
+  let outcome = null
+  for (let i = 0; i < 6; i += 1) {
+    outcome = noteCall(state, 'read', new Date(Date.UTC(2027, 0, 1, 9, 0, i * 10)).toISOString())
+    state = outcome.state
+  }
+  assert.equal(outcome.blocked, false, '快速只读调查不应被误判')
+})
+
+await test('只读无产出持续超过 3 分钟才算空转并中断', () => {
+  let state = emptyBudget()
+  let outcome = null
+  for (let i = 0; i < 6; i += 1) {
+    outcome = noteCall(state, 'read', new Date(Date.UTC(2027, 0, 1, 9, 0, i * 60)).toISOString())
+    state = outcome.state
+  }
+  assert.equal(outcome.blocked, true, '6 次只读跨 5 分钟应判空转')
 })
 
 await test('只中断一次（justBlocked 只在触发那一发为真）', () => {
@@ -176,14 +239,13 @@ await test('中断说明明确写着「不看报错文字」', () => {
   assert.match(message, /retro_report/)
 })
 
-await test('代码型宿主的成功调用算推进，不能恒为 0', () => {
-  // 实测事故（2026-12-08 另一台设备）：所有改动都发生在 run_code 内部，
-  // 而 MUTATING_TOOLS 只认 write/edit/multi_edit/apply_patch，
-  // 于是窗口里 progress 恒为 0 → 6 次调用后必然 blocked，且没有解锁入口。
-  assert.equal(classifyCall({ toolName: 'run_code', text: 'done' }), 'progress')
-  assert.equal(classifyCall({ toolName: 'pwsh', text: 'ok' }), 'progress')
-  assert.equal(classifyCall({ toolName: 'bash', text: 'ok' }), 'progress')
-  assert.equal(classifyCall({ toolName: 'terminal', text: 'ok' }), 'progress')
+await test('代码型宿主：只有写入迹象或测试通过才算进展，成功只读算 read', () => {
+  // 8 分钟空转实测：一连串成功的只读 run_code（grep/读文件）被算成 progress，
+  // 窗口里 progress>0 → 永不触发。现在只有参数里出现写入迹象才算进展。
+  assert.equal(classifyCall({ toolName: 'run_code', args: { code: "fs.writeFileSync('a', 'b')" }, text: 'done' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'pwsh', args: { command: 'Set-Content a.txt hi' }, text: 'ok' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'run_code', args: { code: 'fs.readFileSync("a")' }, text: 'content' }), 'read')
+  assert.equal(classifyCall({ toolName: 'pwsh', args: { command: 'Get-ChildItem' }, text: 'list' }), 'read')
   assert.equal(classifyCall({ toolName: 'run_code', text: 'Error: x', failed: true }), 'failure')
 })
 
@@ -192,6 +254,63 @@ await test('纯读类工具不算推进', () => {
     assert.equal(classifyCall({ toolName: name, text: 'content' }), 'read', `${name} 不该算推进`)
   }
   assert.equal(classifyCall({ toolName: 'read', text: 'EACCES', failed: true }), 'failure')
+})
+
+await test('连续只读/只查不算进展：成功但只读的 run_code 也要看产出', () => {
+  // 8 分钟空转实测：全部是成功的只读调查（grep/read/run_code 读文件），
+  // 旧实现把它们算成 progress，窗口里 progress>0 → 永不触发。
+  const categories = []
+  for (let i = 0; i < 8; i += 1) {
+    categories.push(classifyCall({ toolName: 'run_code', text: 'file content ' + i, failed: false }))
+  }
+  assert.ok(categories.every((c) => c !== 'progress'), '只读 run_code 不应算进展：' + categories.join(','))
+  let state = emptyBudget()
+  let outcome = null
+  categories.forEach((c, i) => {
+    outcome = noteCall(state, c, new Date(Date.UTC(2027, 0, 1, 9, 0, i * 60)).toISOString())
+    state = outcome.state
+  })
+  assert.equal(outcome.blocked, true, '连续 8 次只读调用跨 7 分钟应触发无进展中断')
+})
+
+await test('真进展（写文件/写文档）必须解除无进展中断，不能只靠 passingTest', () => {
+  let state = emptyBudget()
+  for (let i = 0; i < 6; i += 1) {
+    state = noteCall(state, 'read', new Date(Date.UTC(2027, 0, 1, 9, 0, i * 60)).toISOString()).state
+  }
+  assert.equal(state.blocked, true, '前置：只读 6 次跨 5 分钟应已阻塞')
+  const afterWrite = noteCall(state, 'progress', new Date(Date.UTC(2027, 0, 1, 9, 10, 0)).toISOString())
+  assert.equal(afterWrite.blocked, false, '写文件这种真进展必须解除中断')
+  assert.equal(afterWrite.state.blocked, false)
+})
+
+await test('插件写工具（project_docs_write / kb 写动作）必须算进展', () => {
+  assert.equal(classifyCall({ toolName: 'project_docs_write', args: { action: 'write_doc' }, text: '{"ok":true}' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'kb', args: { action: 'create_resource' }, text: '{"ok":true}' }), 'progress')
+  // 只读动作不算进展
+  assert.equal(classifyCall({ toolName: 'project_docs', args: { action: 'status' }, text: '{}' }), 'read')
+  assert.equal(classifyCall({ toolName: 'kb', args: { action: 'status' }, text: '{}' }), 'read')
+  assert.equal(classifyCall({ toolName: 'kb', args: { action: 'list' }, text: '{}' }), 'read')
+  // 子 agent 委派本身不是产出
+  assert.equal(classifyCall({ toolName: 'subagent', args: { prompt: 'x' }, text: 'ok' }), 'read')
+  // 复盘/自审/记账类 action 不算产出，否则能靠反复调用绕过预算
+  for (const action of ['retro_report', 'trace_report', 'drift_review', 'drift_appeal', 'bundle_check', 'verify_deliverable']) {
+    assert.equal(classifyCall({ toolName: 'project_docs_write', args: { action }, text: '{"ok":true}' }), 'read', action + ' 不该算产出')
+  }
+  assert.equal(classifyCall({ toolName: 'kb', args: { action: 'gate' }, text: '{"ok":true}' }), 'read')
+  assert.equal(classifyCall({ toolName: 'kb', args: { action: 'record_change' }, text: '{"ok":true}' }), 'progress')
+})
+
+await test('箭头函数/比较里的 > 不算写入迹象', () => {
+  assert.equal(classifyCall({ toolName: 'run_code', args: { code: 'if (a => b) {}' }, text: 'ok' }), 'read')
+  assert.equal(classifyCall({ toolName: 'run_code', args: { code: 'if (a >= b) {}' }, text: 'ok' }), 'read')
+  assert.equal(classifyCall({ toolName: 'run_code', args: { code: 'grep foo a.js > out.txt' }, text: 'ok' }), 'progress')
+})
+
+await test('有写操作/测试通过才算进展', () => {
+  assert.equal(classifyCall({ toolName: 'write', text: 'ok' }), 'progress')
+  assert.equal(classifyCall({ toolName: 'run_code', text: '29 passed', failed: false }), 'progress')
+  assert.equal(classifyCall({ toolName: 'pwsh', args: { command: 'node test/x.mjs' }, text: '29 passed', failed: false }), 'progress')
 })
 
 console.log(`\nprogress-budget: ${passed} passed, ${failed} failed`)

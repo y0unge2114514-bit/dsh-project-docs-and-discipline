@@ -77,6 +77,12 @@ await test('PrintWindow 后台截图不拦', () => {
   assert.equal(windowStateChange('PrintWindow($h, $hdc, 0)'), null)
 })
 
+await test('run_code 的 code 里改窗口状态也被认出（code 参数）', () => {
+  const verdict = windowStateVerdict({ toolName: 'run_code', args: { code: 'ShowWindow($h, 3)' } })
+  assert.notEqual(verdict, null)
+  assert.match(verdict.message, /只读/)
+})
+
 await test('普通截图命令不拦', () => {
   assert.equal(windowStateVerdict({ toolName: 'pwsh', args: { command: 'Add-Type -AssemblyName System.Drawing; $bmp.Save("a.png")' } }), null)
 })

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +17,7 @@ import {
   normalizeGateCard,
   readGateCards,
   readGateCardsSync,
+  readGateCardsSyncResult,
   removeGateCard,
   saveGateCard,
   saveGateCardDraft,
@@ -169,6 +172,69 @@ await test('agent 只能新建停用草案，不能覆盖、启用或删除人�
   assert.equal(evaluateGateCards(readGateCardsSync(storeDir, 'demo'), gateContextFromTool('write', {})).blocked.length, 1)
   await assert.rejects(() => saveGateCardDraft(storeDir, 'demo', { id: 'human-on', check: 'tool-regex', pattern: 'x' }), /已存在/)
   assert.equal(readGateCardsSync(storeDir, 'demo').find((card) => card.id === 'human-on').enabled, true)
+})
+
+await test('独立 Node 进程并发保存不丢卡、不残留锁', async () => {
+  const dir = await tempStore()
+  const url = new URL('../lib/gate-cards.js', import.meta.url).href
+  const code = [
+    `import { saveGateCard } from ${JSON.stringify(url)}`,
+    `for (let i = 0; i < 8; i++) {`,
+    `  await saveGateCard(process.argv[1], 'demo', { id: process.argv[2] + i, check: 'tool-regex', pattern: '^write$' })`,
+    '}',
+  ].join('\n')
+  try {
+    const jobs = ['a', 'b', 'c', 'd'].map(prefix => promisify(execFile)(process.execPath, ['--input-type=module', '-e', code, dir, prefix], { timeout: 20000 }))
+    const results = await Promise.allSettled(jobs)
+    for (const result of results) if (result.status === 'rejected') throw result.reason
+    const cards = await loadGateCards(dir, 'demo')
+    assert.equal(new Set(cards.map(card => card.id)).size, 32)
+    await assert.rejects(fs.stat(gatesFile(dir, 'demo') + '.lock'), { code: 'ENOENT' })
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('并发保存保留全部卡片，坏文件拒绝写入且恢复后队列可用', async () => {
+  const dir = await tempStore()
+  const file = gatesFile(dir, 'demo')
+  const card = (id) => ({ id, check: 'tool-regex', pattern: '^write$' })
+  try {
+    await Promise.all(Array.from({ length: 12 }, (_, i) => saveGateCard(dir, 'demo', card(`card-${i}`))))
+    assert.equal((await loadGateCards(dir, 'demo')).length, 12)
+    for (const raw of ['{', '{"cards":42}', '[null]']) {
+      await fs.writeFile(file, raw)
+      await assert.rejects(saveGateCardDraft(dir, 'demo', card('draft')), /gates.json/)
+      assert.equal(await fs.readFile(file, 'utf8'), raw)
+    }
+    await fs.writeFile(file, '[]')
+    await saveGateCardDraft(dir, 'demo', card('draft'))
+    assert.equal((await loadGateCards(dir, 'demo'))[0].enabled, false)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+await test('readGateCardsSyncResult: 损坏的 gates.json 报错而不是静默当成空卡片', async () => {
+  const storeDir = await tempStore()
+  const file = gatesFile(storeDir, 'demo')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, '{ not json', 'utf8')
+  const broken = readGateCardsSyncResult(storeDir, 'demo')
+  assert.equal(broken.cards.length, 0)
+  assert.ok(typeof broken.error === 'string' && broken.error.includes('解析失败'), '应报告解析失败：' + JSON.stringify(broken.error))
+  await fs.writeFile(file, '{"cards": 42}', 'utf8')
+  const malformed = readGateCardsSyncResult(storeDir, 'demo')
+  assert.ok(typeof malformed.error === 'string' && malformed.error.includes('形态'), '形态不对也要报错')
+  await fs.rm(file)
+  const missing = readGateCardsSyncResult(storeDir, 'demo')
+  assert.equal(missing.error, null, '文件不存在是正常的空卡片')
+  assert.equal(readGateCardsSync(storeDir, 'demo').length, 0)
+})
+
+await test('gateContextFromTool 覆盖 fl_bash / run_code 的 command 与 code', async () => {
+  assert.equal(gateContextFromTool('fl_bash', { command: 'npm install' }).command, 'npm install')
+  assert.equal(gateContextFromTool('run_code', { code: 'fs.writeFileSync("a", "x")' }).command, 'fs.writeFileSync("a", "x")')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

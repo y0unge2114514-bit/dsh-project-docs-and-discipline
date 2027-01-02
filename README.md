@@ -14,7 +14,7 @@
 - **写操作不互相覆盖**：文档 compare-and-set，留言板 append-only，共享资源走带修订号与强制留痕的 kb。
 - **认领与跨会话协作**：动手前登记「谁 / 做什么 / 只动哪里」，带过期租约；支持会话身份、进度同步与接手摘要。
 - **代码级门禁**：读文档、写范围、证据、断路器、长命令、重复读、行为门禁、项目自定义卡片；每条拦截带规则 ID 与单步恢复动作，误拦可按提示解锁。
-- **任务级人工授权（默认开）**：非只读调用先由真实用户按任务批准 15 / 60 分钟授权；授权按 `edit` / `shell` / `docs` / `coordinate` 四种能力生效，期间同能力工具无需逐次再问。agent 的文字或伪造回显都不算批准，真实来源只认宿主问答或带 `source.kind === "user"` 的真人消息。
+- **任务级人工授权（默认开）**：非只读调用先由真实用户按任务批准 8 / 24 小时授权；授权按 `edit` / `shell` / `docs` / `coordinate` 四种能力生效，期间同能力工具无需逐次再问。agent 的文字或伪造回显都不算批准，真实来源只认宿主问答或带 `source.kind === "user"` 的真人消息。
 - **分层记忆**：`remember` 写 L1 事实账本，`recall` 主动召回，系统提示尾部自动注入 L3 状态卡，并记录宿主压缩事件。
 - **可恢复与兼容**：宿主服务缺失只降级对应能力；`storeDir` 有稳定指针，profile 配置丢失时仍能找回原库；重启或改 profile 前有机械提醒。
 - **面板**：文档树 / 列表 / 卡片 / 按天视图，项目列表支持文件夹树 / 列表 / 最近，支持搜索与只读预览。
@@ -211,10 +211,13 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 `humanGate` 把非只读工具调用交给人类**按任务、按能力**授权，取代旧版逐次确认码/逐次绑定（后者在 26.12.28–26.12.29 试用后因可用性过差撤回）：
 
 1. **只认真实用户消息。** 宿主把真人输入记录为 `role: "user"` 且 `source.kind === "user"` 并带宿主签发的 `rpcId`。插件自身注入的通知、`ask_user_question` 选项回传、助手文本与工具参数即使写着「用户已同意」也一律不算。
-2. **先申请，再由人类选择时长。** 未授权时先调用 `project_docs_write → request_human_approval`，说明目标、计划和所需能力。插件用原生 `ask_user_question` 给出三个固定选项：`允许 · 15 分钟`、`允许 · 60 分钟`、`不批准`；选项通过宿主问答结果回传，不需要用户手动输入确认码。若用户直接在聊天里回复 `确认任务 <6位码>`（或 `授权 <6位码>`）也可作为 15 分钟兜底。
+2. **先申请，再由人类选择时长。** 未授权时先调用 `project_docs_write → request_human_approval`，说明目标、计划和所需能力。插件用原生 `ask_user_question` 给出三个固定选项：`允许 · 8 小时`、`允许 · 24 小时`、`不批准`；选项通过宿主问答结果回传，不需要用户手动输入确认码。若用户直接在聊天里回复 `确认任务 <6位码>`（或 `授权 <6位码>`）也可作为 8 小时兜底。
 3. **按能力授权，不是按工具逐个批准。** 能力分为 `edit`（改文件）、`shell`（跑命令，含 `pwsh`/`run_code`）、`docs`（写项目文档库）与 `coordinate`（子任务、消息、Team 任务、Timeline 改动）。获批后，同一 agent 在时限内调用已授权能力范围内的工具无需再次询问；越界能力会被拒绝并提示缺哪一项，需重新申请。授权只存在内存，DSH 重启即失效；项目归属、认领、风险等其他门禁继续独立生效。
-4. **只读与恢复入口免授权。** 显式列举的只读工具（`read`、`grep`、`glob` 等）、`project_docs` / `kb` 的只读 action、上下文管理工具（`compress` / `decompress` / `acp_*` 等）和问答工具不触发授权门禁；`request_human_approval` 本身不需预先授权，`trace_report` 也免 `docs` grant，避免 Trace Mode 连唯一解锁入口都锁住。`trace_report` 仍须通过 `trigger_id`、证据、目标桶与项目校验；普通 `write_doc` / `append_doc` 仍需要 `docs` 能力。未知工具有默认拒绝的 fail-closed 策略。
+4. **只读与恢复入口免授权。** 显式列举的只读工具（`read`、`grep`、`glob` 等）、`project_docs` / `kb` 的只读 action、上下文管理工具（`compress` / `decompress` / `acp_*` 等）和问答工具不触发授权门禁；`request_human_approval` 本身不需预先授权，`trace_report` 与 `retro_report` 也免 `docs` grant，避免 Trace Mode / 无进展中断连唯一解锁入口都锁住。`trace_report` 仍须通过 `trigger_id`、证据、目标桶与项目校验；普通 `write_doc` / `append_doc` 仍需要 `docs` 能力。未知工具有默认拒绝的 fail-closed 策略。
 5. **status 如实报告。** `status.human_gate` 报告开关、guard 是否安装成功、待人类确认的问题与当前有效授权（不泄露内部细节）；`humanGate: false` 仅用于单测或回退，`describeFeatures` / `status` 会显示真实开关。逐次确认、外层 `run_code` 令牌继承与首用绑定已由本机制取代。
+
+6. **门禁自己会弹授权问题（PTC 容器宿主）。** 有些宿主（例如只暴露 `run_code` 的 PTC 预设）把所有工具收进代码容器，外层 `run_code` 被拒后模型无法再调用 `request_human_approval` / `ask_user_question`——申请入口被同一道门禁锁死。现在 `humanGate` 拒绝一次非只读调用时，会直接用宿主 `userQuestions` 服务把三选项授权问题弹给人类（问题 id 与挂起申请绑定，只认同一份挂起申请的回答）；人类点「允许」后授权立即生效，下一次调用放行。`run_code` 仍按 `shell` 要求授权，没有放宽；旧宿主没有 `userQuestions` 服务时退回文本 `nextAction`。
+7. **恢复入口不互锁。** `request_human_approval` 豁免项目绑定门禁（否则未绑定会话既申请不了授权、又绑定不了项目）；`retro_report` 豁免 `docs` 授权（否则无进展中断的唯一出口被人类门禁锁死）。非只读工具参数被宿主序列化成 JSON 字符串时先解析再判范围，避免有授权也永远过不去。机械提醒的隔离门禁在命令以静态 `cd <目录>` 开头时按该目录重新取 git/profile 事实，使「进入隔离 worktree 后重试」在同一会话内可满足。
 
 **保证边界（必须知道）**：这是对「按提示调用工具的 agent」的约束，不是操作系统级安全沙箱。宿主若未提供 `tools.guard` 或注册抛错，插件会把 `human_gate.installed` 标为 `false` 并在 `status.host_compat` 留诊断，但无法阻止其他宿主工具；有宿主写权限的恶意代码仍可修改插件/配置。需要对抗这类攻击时，应由 DSH 宿主与操作系统访问控制隔离。尚未完成真实 Host 重启验收时，也只能宣称 Node 层契约测试通过。
 
@@ -231,7 +234,7 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 - 后台任务总线优先使用宿主 `jobs.start`，按宿主契约提交 `JobOutcome`（`completed` / `failed` / `killed`），`status.task_bus` 与 `/api/jobs` 都能看到**由本插件提交给宿主**的任务；宿主服务缺失或形状不符时回落进程内 LRU 50 条，并把原因写入 `status.host_compat`。`jobs` 不改变门禁判定，只承载后台任务状态；其他来源直接提交给宿主的任务不在这张插件任务表里。
 - 2026-12-27 按 DSH `0.4.0-rc.1` 升级指南与宿主包逐项对账：插件使用的工具注册、门禁、路由、系统提示、事件、会话、模型选择与槽位 API 均仍存在；修复的是 `jobs` 的返回契约，不是删门禁或改规则。核对范围、结论与真实 Host 验收见 [docs/COMPAT-DESIGN-26.12.25.md](docs/COMPAT-DESIGN-26.12.25.md) 第 7 节。
 - `store-locator`：显式配置 `storeDir` 时写入稳定指针 `~/.dsh/project-docs-store.json`（可用 `DSH_PROJECT_DOCS_POINTER` 覆盖）。若 profile 被重置导致配置丢失、默认库为空而指针库有项目，自动回退到原库；`status.store_source` 标明 `config` / `pointer` / `default`。
-- `environment_facts`：实时返回 `secrets`（只列文件名、字节数、令牌类型，不读取或回显正文）、`git`（当前会话绑定目录的分支、HEAD、是否 linked worktree、未提交改动）、`profile`（`cordis.patch.yml` 字节数/行数与同目录备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
+- `environment_facts`：实时返回 `secrets`（只列文件名、字节数、令牌类型：只读取前缀判断类型（单文件上限 1MB），不返回也不记录令牌正文）、`git`（当前会话绑定目录的分支、HEAD、是否 linked worktree、未提交改动）、`profile`（`cordis.patch.yml` 字节数/行数与同目录备份清单）；未设置 `DSH_HOME` 时自动回落到 `~/.dsh`。
 - 机械提醒：GitHub 401/403 时列出候选令牌文件（`GITHUB_TOKEN_FILE` 可指定）；重启 Host 或写 `cordis.patch.yml` 前要求已有 profile 备份并在隔离 worktree 内；`status.environment_facts.cwd` 优先使用当前会话绑定目录。
 - 门禁卡片由**人类**掌控：`projects/<id>/memory/gates.json` 支持 `command-regex`（仅 shell 工具）、`tool-regex`、`path-regex`、`text-regex`、`version-naming`；保存 `version-naming` 卡片时同时写入 L1 `rule` 事实，发布脚本加载该项目卡片一起校验。agent 的 `save_gate_card` 只能新建**停用草案**（即使参数写 `gate_enabled: true` 也会被忽略，且不能覆盖已有卡片），`remove_gate_card` 恒拒；只读 `list_gate_cards` 仍可查看。检查并启用、修改、停用或删除规则，由人类在会话顶部「项目」页的在用门禁卡区完成（侧栏项目库不再展示门禁卡入口）：面板 POST 走已鉴权的项目文档路由，并须带 `x-project-docs: 1` 且不来自跨站请求（`Sec-Fetch-Site` 为跨站或 `Origin` 不匹配时拒绝；无这些头的非浏览器客户端不在该浏览器边界内）。卡片被命中时，报错会明确写「门禁卡片 · 卡片标题」，并告知人类去「项目」页处理。这是流程约束而不是 OS 安全沙箱：有本机文件权限的代码仍可直接改 `gates.json`，能带任意请求头的本机 HTTP 客户端也可调用面板路由。
 
@@ -250,7 +253,8 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `storeDir` | 空（回退 `<DSH_HOME>/project-docs`） | 文档库根目录；显式配置会写入稳定指针，配置丢失且默认库为空时回退到指针库 |
-| `humanGate` | `true` | 任务级人工授权：非只读调用先由真实用户选择 15 / 60 分钟，按 `edit` / `shell` / `docs` / `coordinate` 四种能力生效；挂起申请保留 24 小时。`false` 仅用于隔离测试或回退 |
+| `humanGate` | `true` | 任务级人工授权：非只读调用先由真实用户选择 8 / 24 小时，按 `edit` / `shell` / `docs` / `coordinate` 四种能力生效；挂起申请无限期保留（持久化在 `human-gate-pending.json`，Host 重启可恢复），直到用户批准、拒绝或取消。`false` 仅用于隔离测试或回退 |
+| `driftReview` | 开启 | 辅助模型目标偏离审核：每 n 轮轻度质询（是/否）、每 N 轮重度质询（要求主 agent 下一轮自审）、每 m 轮独立审核；判定偏离时发出**一次性纠正**——下一次非只读调用被拒绝一次并在下一步自动解除，主 agent 回到原始目标继续，不等人类；人类可在项目页异步批准/提醒，主 agent 也可 `drift_appeal` 抗辩。默认 `{ lightEveryTurns: 6, heavyEveryTurns: 20, auditEveryTurns: 10 }`；`false` 可关闭。模型不可用或解析失败时 fail-open，不误挂起 |
 | `disciplinePrompt` | `true` | 是否注入纪律段落 |
 | `disciplineGuard` | `true` | 新 Agent 首次工具调用拦截一次 |
 | `disciplineGuardMode` | `early` | `write` 则只拦首次 `write`/`edit` |
@@ -318,14 +322,16 @@ project_docs_write({ action: "release_claim", project, agent, claim_id })
 ```bash
 npm run lint       # ESLint 静态检查（当前 0 error）
 npm run privacy    # 隐私扫描（凭据 / 绝对路径 / 令牌等），退出码非 0 即命中
-npm test           # 67 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
+npm test           # 70 个测试文件（含无损 JSON 全动作回归、宿主兼容、存储定位、分层记忆、门禁卡片等）
 npm run smoke      # kb / 挂载 / 会话冒烟
 npm run snapshot   # 记录完整性基线
 npm run verify     # 与基线比对，抓批量编辑损坏
 npm run release    # 按命名策略打 tag 并发布（默认 dry-run，tag 由脚本创建，别手打）
 ```
 
-改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。当前版本 `26.12.31`（统一信息库首次使用自动建立空库/空索引；无需私有迁移种子，旧安装升级后即可登记共享事实；构建 `20261231-1`）。空库只建空索引，不编造条目；已有历史与损坏索引不被覆盖。上一版 `26.12.30-hotfix.1` 交付任务级人工授权与会话顶部「项目」页（本会话所属项目、在用门禁卡、生效授权与挂起操作申请；构建 `20261230-2`；挂起申请保留 24 小时，侧栏门禁卡入口已移出）。`26.12.28-hotfix.1` 与 `26.12.29` 已因逐次确认不可用而撤回（GitHub Release 与对应 tag 均已删除，确保不会被当作推荐版本安装），本版说明见 [docs/RELEASE-26.12.31.md](docs/RELEASE-26.12.31.md)。
+改源码后跑 `npm run lint && npm run check`（privacy + test）并跑 `npm run smoke`，全绿再提交。仓库的 GitHub Actions 工作流 `.github/workflows/ci.yml`（Node 22，含 `npm install`、lint、privacy、test、smoke）在推送到 main、拉取请求或手动触发时于 Ubuntu 与 Windows 双平台运行；`docs/ci-workflow.yml` 是它的文档镜像。不要删除或弱化检查来绕过失败。发布时同步 `package.json` 版本、`lib/build-info.js` 的 `HOST_BUILD` 与 `lib/client.js` 的 `CLIENT_BUILD`（两边相等 `status` 才是 `match`）。版本命名由 `scripts/release.mjs` 硬校验：版本必须为 Asia/Shanghai 当天的 `YY.MM.DD`，同日后续为 `-hotfix.N`（N 连续），构建号与序号一致；校验不过会拒绝发布。开发记录 `27.01.01`（统一信息库首次使用自动建立空库/空索引；无需私有迁移种子，旧安装升级后即可登记共享事实；构建 `20270101-1`，另含异步审批队列：挂起申请无限期保留、持久化恢复、批准后通知原会话；授权档位 8/24 小时；辅助模型目标偏离审核，偏离为一次性纠正、不等待人类）。空库只建空索引，不编造条目；已有历史与损坏索引不被覆盖。上一版 `26.12.30-hotfix.1` 交付任务级人工授权与会话顶部「项目」页（本会话所属项目、在用门禁卡、生效授权与挂起操作申请；构建 `20261230-2`；挂起申请保留 24 小时，侧栏门禁卡入口已移出）。`26.12.28-hotfix.1` 与 `26.12.29` 已因逐次确认不可用而撤回（GitHub Release 与对应 tag 均已删除，确保不会被当作推荐版本安装），本版说明见 [docs/RELEASE-27.01.01.md](docs/RELEASE-27.01.01.md)。
+
+当前预发布 `27.01.02`（构建 `20270102-1`）：包含嵌套工具门禁恢复、并发读取、客户端刷新协调、受限托管和 Windows 知识库锁修复。仅完成本地回归，尚未完成真实宿主与夜间运行验收。见 [预发布说明](docs/RELEASE-27.01.02.md)。
 
 ## 常见坑
 
@@ -369,7 +375,7 @@ lib/                   Host 半：路由、工具注册、门禁、存储、kb�
   behaviour-guards.js  行为门禁
   ...                  其余策略与门禁模块
 scripts/               自检与发布脚本（隐私扫描 / 完整性 / 体检 / 冒烟 / release）
-test/                  66 个测试文件由 npm test 串联，另 5 个专项脚本
+test/                  70 个测试文件由 npm test 串联
 docs/                  逐版本发布说明、实现与验证记录、完整纪律、设计文档
 ```
 

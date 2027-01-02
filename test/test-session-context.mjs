@@ -34,7 +34,7 @@ await test('绑定解析：空白、none、非对象都不当成项目', () => {
 })
 
 await test('已绑定：输出项目摘要、门禁卡与挂起申请且不泄露原始引用', () => {
-  const pending = { questionId: 'q-1', goal: '整理项目页', plan: '先读再改', scopes: ['edit', 'docs'], issuedAt: 100, expiresAt: 200 }
+  const pending = { questionId: 'q-1', goal: '整理项目页', plan: '先读再改', scopes: ['edit', 'docs'], status: 'pending', issuedAt: 100, updatedAt: 120 }
   const grant = { grantId: 'g-1', goal: '改页面', plan: '小步改', scopes: ['edit'], approvedAt: 90, expiresAt: 5000 }
   const card = { id: 'draft-1', title: '草案卡', check: 'command-regex', pattern: 'deploy', flags: 'i', message: '先测试', enabled: false }
   const input = {
@@ -57,7 +57,10 @@ await test('已绑定：输出项目摘要、门禁卡与挂起申请且不泄�
   assert.equal(ctx.human_gate.active_grant.grantId, 'g-1')
   assert.deepEqual(ctx.pending_requests.map((item) => item.kind), ['human-grant', 'gate-card-draft'])
   assert.equal(ctx.pending_requests[0].id, 'q-1')
-  assert.equal(ctx.pending_requests[0].expires_at, 200)
+  assert.equal(ctx.pending_requests[0].expires_at, undefined, '挂起申请不再有到期时间')
+  assert.equal(ctx.pending_requests[0].status, 'pending')
+  assert.equal(ctx.pending_requests[0].issued_at, 100)
+  assert.equal(ctx.pending_requests[0].updated_at, 120)
   assert.equal(ctx.pending_requests[1].id, 'draft-1')
   ctx.pending_requests[0].scopes.push('shell')
   ctx.human_gate.pending_task.scopes.push('coordinate')
@@ -97,9 +100,40 @@ await test('挂起申请缺字段也有稳定形状；启用卡片不算待办',
     humanGate: { enabled: true, pending_task: { questionId: 'q', goal: 'g', plan: 'p' }, active_grant: null },
   })
   assert.deepEqual(ctx.pending_requests, [
-    { kind: 'human-grant', id: 'q', goal: 'g', plan: 'p', scopes: [], issued_at: null, expires_at: null },
+    { kind: 'human-grant', id: 'q', goal: 'g', plan: 'p', scopes: [], status: 'pending', issued_at: null, updated_at: null },
     { kind: 'gate-card-draft', id: 'off', title: 'off', check: '', pattern: '', flags: '', message: '', updated_at: 'x' },
   ])
+})
+
+await test('偏离挂起进入 pending_requests，drift_review 投影稳定', () => {
+  const ctx = buildSessionContext({
+    binding: { projectId: 'demo' },
+    projects: [{ id: 'demo', title: '演示项目' }],
+    gateCards: [],
+    humanGate: { enabled: true, installed: true, pending_task: null, active_grant: null },
+    driftReview: {
+      enabled: true,
+      turns: 4,
+      light_every: 2,
+      heavy_every: 4,
+      audit_every: 3,
+      hold: { id: 'drift-1', questionId: 'q-hold', goal: '修插件', reason: '跑题', evidence: 'e', status: 'pending', issuedAt: 10, updatedAt: 20, appeal: null },
+      awaiting_self_review: null,
+      last_audit: { drift: true },
+      last_error: '',
+    },
+  })
+  assert.equal(ctx.drift_review.enabled, true)
+  assert.equal(ctx.drift_review.turns, 4)
+  assert.equal(ctx.drift_review.hold.reason, '跑题')
+  const hold = ctx.pending_requests.find((r) => r.kind === 'drift-hold')
+  assert.ok(hold)
+  assert.equal(hold.id, 'q-hold')
+  assert.equal(hold.reason, '跑题')
+  assert.equal(hold.updated_at, 20)
+  const empty = buildSessionContext({ binding: null, projects: [], gateCards: [], humanGate: { enabled: false } })
+  assert.equal(empty.drift_review, null)
+  assert.deepEqual(empty.pending_requests, [])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

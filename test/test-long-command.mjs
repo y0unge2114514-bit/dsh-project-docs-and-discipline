@@ -27,8 +27,8 @@ function test(name, fn) {
 
 console.log('long-command')
 
-test('后台类工具就是 pwsh / bash / terminal', () => {
-	assert.deepEqual([...BACKGROUND_TOOLS].sort(), ['bash', 'pwsh', 'terminal'])
+test('后台类工具含当前 Harness 的 fl_bash 与 run_code（不再只认 pwsh / bash / terminal）', () => {
+	assert.deepEqual([...BACKGROUND_TOOLS].sort(), ['bash', 'fl_bash', 'pwsh', 'run_code', 'terminal'])
 })
 
 test('30 秒是自动转后台的门槛', () => {
@@ -110,6 +110,19 @@ test('可以用自定义模式覆盖内置清单', () => {
 	assert.equal(config.enabled, true)
 	assert.notEqual(longCommandOf('pwsh', { command: 'dotnet publish -c Release' }, config.patterns), undefined)
 	assert.equal(longCommandOf('pwsh', { command: 'npm install' }, config.patterns), undefined)
+})
+
+test('fl_bash / run_code 的长命令同样被识别（command / code 参数都认）', () => {
+	assert.notEqual(longCommandOf('fl_bash', { command: 'npm install' }), undefined)
+	assert.notEqual(longCommandOf('run_code', { code: 'npm install' }), undefined)
+	assert.equal(longCommandOf('run_code', { code: 'git status' }), undefined)
+})
+
+test('run_code 的说明提示它没有后台参数，应拆到 pwsh 后台执行', () => {
+	const matched = longCommandOf('run_code', { code: 'npm install' })
+	const message = longCommandMessage('run_code', { code: 'npm install' }, matched)
+	assert.match(message, /run_code/)
+	assert.match(message, /pwsh/)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

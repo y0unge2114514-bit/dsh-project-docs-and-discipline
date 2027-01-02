@@ -5,17 +5,19 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   classifySecretText,
   collectEnvironmentFacts,
   collectGitFacts,
+  collectGitFactsAsync,
   collectProfileFacts,
   scanSecrets,
 } from '../lib/environment-facts.js'
 import {
+  commandCwdOf,
   credentialReminderMessage,
   isolationVerdict,
   mayNeedIsolationCheck,
@@ -58,8 +60,19 @@ await test('scanSecrets 只返回文件名、大小与类型，不包含令牌�
     const dir = path.join(root, 'secrets')
     mkdirSync(dir, { recursive: true })
     writeFileSync(path.join(dir, 'github.token'), 'github_pat_fine_secret_value', 'utf8')
-    writeFileSync(path.join(dir, 'githubclassic.token'), 'ghp_classic_secret_value', 'utf8')
-    const result = scanSecrets({ secretsDir: dir })
+    writeFileSync(path.join(dir, 'githubclassic.token'), 'ghp_classic_secret_value' + 'x'.repeat(100000), 'utf8')
+    const read = fs.readSync
+    let bytes = 0
+    let result
+    try {
+      fs.readSync = (...args) => {
+        const size = read(...args)
+        bytes += size
+        return size
+      }
+      result = scanSecrets({ secretsDir: dir })
+    } finally { fs.readSync = read }
+    assert.ok(bytes > 0 && bytes <= 128)
     assert.equal(result.files.length, 2)
     const fine = result.files.find((file) => file.name === 'github.token')
     const classic = result.files.find((file) => file.name === 'githubclassic.token')
@@ -92,7 +105,7 @@ await test('collectProfileFacts 读出 patch 大小/行数并列出 .bak-* 备�
   }
 })
 
-await test('collectGitFacts 能区分主工作树与 linked worktree', () => {
+await test('collectGitFacts 能区分主工作树与 linked worktree', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'pd-mech-git-'))
   try {
     const repo = path.join(root, 'repo')
@@ -110,6 +123,8 @@ await test('collectGitFacts 能区分主工作树与 linked worktree', () => {
     git(['worktree', 'add', '-q', '-b', 'linked-branch', linked], repo)
     const linkedFacts = collectGitFacts({ cwd: linked })
     assert.ok(linkedFacts)
+    assert.deepEqual(await collectGitFactsAsync({ cwd: linked }), linkedFacts)
+    assert.deepEqual(await collectGitFactsAsync({ cwd: repo }), main)
     assert.equal(linkedFacts.is_worktree, true)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -233,6 +248,15 @@ await test('collectEnvironmentFacts 未设置 DSH_HOME 时回落到 ~/.dsh', () 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+await test('commandCwdOf 解析命令开头的静态 cd，忽略变量/非 cd 命令', () => {
+  assert.equal(commandCwdOf('cd .agents/worktrees/wt && npm test'), '.agents/worktrees/wt')
+  assert.equal(commandCwdOf('cd "C:/tmp/my wt" && node x.js'), 'C:/tmp/my wt')
+  assert.equal(commandCwdOf('cd /d C:\\work\\wt && node x.js'), 'C:\\work\\wt')
+  assert.equal(commandCwdOf('cd $env:TEMP && node x.js'), '')
+  assert.equal(commandCwdOf('node x.js'), '')
+  assert.equal(commandCwdOf(''), '')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

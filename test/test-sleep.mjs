@@ -108,6 +108,13 @@ test('script / script_path 形态也能检查', () => {
   assert.ok(sleepVerdict({ toolName: 'ops_bash', args: { script_path: 'sleep 120' } }) !== null)
 })
 
+test('run_code 的 code 参数里的长睡眠同样被拒（不再只看 command/script）', () => {
+  const verdict = sleepVerdict({ toolName: 'run_code', args: { code: 'await new Promise((r) => setTimeout(r, 60000))' } })
+  assert.ok(verdict !== null, 'run_code 里的等待没被拦')
+  assert.ok(verdict.message.includes('run_code'))
+  assert.equal(sleepVerdict({ toolName: 'run_code', args: { code: 'const x = 1' } }), null)
+})
+
 test('参数缺失不崩溃', () => {
   assert.equal(sleepVerdict({}), null)
   assert.equal(sleepVerdict({ args: null }), null)
